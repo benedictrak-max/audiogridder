@@ -12,6 +12,11 @@
 #define getApp() dynamic_cast<App*>(JUCEApplication::getInstance())
 #endif
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
 #include "Logger.hpp"
 
 #ifndef JUCE_WINDOWS
