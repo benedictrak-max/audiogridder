@@ -264,14 +264,23 @@ std::shared_ptr<ServiceReceiver> ServiceReceiver::getInstance() {
 }
 
 void ServiceReceiver::cleanup(uint64 id) {
-    std::lock_guard<std::mutex> lock(m_instMtx);
-    if (nullptr != m_inst) {
-        m_inst->m_updateFn.remove(id);
-        m_instRefCount--;
-        if (m_instRefCount == 0) {
-            m_inst->signalThreadShouldExit();
-            m_inst.reset();
+    // Fix by MistaMin (github.com/MistaMin/audiogridder, f8f7914): stop the thread without holding m_instMtx. The query
+    // callback takes it as well, so waiting under the lock was a deadlock until the thread got killed.
+    std::shared_ptr<ServiceReceiver> old;
+    {
+        std::lock_guard<std::mutex> lock(m_instMtx);
+        if (nullptr != m_inst) {
+            m_inst->m_updateFn.remove(id);
+            m_instRefCount--;
+            if (m_instRefCount == 0) {
+                m_inst->signalThreadShouldExit();
+                old = std::move(m_inst);
+                m_inst.reset();
+            }
         }
+    }
+    if (nullptr != old) {
+        old->stopThread(1500);
     }
 }
 

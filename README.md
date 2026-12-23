@@ -78,6 +78,9 @@ The fixes in this fork were made by two: the owner of this repository tracked do
 orchestral setup and tested the fixes there. **[Claude](https://claude.ai)** by Anthropic analysed the code and wrote them.
 This is not an official project of Anthropic either.
 
+The fix for the network discovery hanging when the last plugin is removed, and the finding that automation arrives late when
+bouncing, come from [MistaMin's fork](https://github.com/MistaMin/audiogridder).
+
 See [LICENSES.md](LICENSES.md).
 
 ---

@@ -1897,6 +1897,12 @@ float PluginProcessor::Parameter::getValue() const {
 void PluginProcessor::Parameter::setValue(float newValue) {
     traceScope();
     if (m_idx > -1 && m_idx < m_proc.getNumOfLoadedPlugins() && m_paramIdx > -1) {
+        if (m_proc.isNonRealtime()) {
+            // Bouncing or freezing runs ahead of the clock (and maybe on a busy message thread), so automation has to be
+            // sent right away to be in time. Problem found by MistaMin (github.com/MistaMin/audiogridder, b58e0f4).
+            m_proc.getClient().setParameterValue(m_idx, m_channel, m_paramIdx, newValue);
+            return;
+        }
         runOnMsgThreadAsync([this, newValue] {
             traceScope();
             m_proc.getClient().setParameterValue(m_idx, m_channel, m_paramIdx, newValue);
