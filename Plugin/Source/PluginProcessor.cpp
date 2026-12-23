@@ -726,7 +726,7 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
     if (transferMode == TM_WITH_MIDI) {
         if (midiMessages.getNumEvents() > 0) {
             for (auto ev : midiMessages) {
-                auto note = jmax(jmin(ev.getMessage().getNoteNumber(), 128), 0);
+                auto note = jlimit(0, 127, ev.getMessage().getNoteNumber());
                 if (ev.getMessage().isNoteOn()) {
                     m_activeMidiNotes[note] = true;
                 } else if (ev.getMessage().isNoteOff()) {
@@ -743,6 +743,13 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
                 midiIsCurrentlyPlaying = true;
                 break;
             }
+        }
+
+        // Any other event has to reach the plugin as well: controllers, pitch bend, or program changes usually come before
+        // the first note
+        if (midiMessages.getNumEvents() > 0) {
+            m_midiIsPlaying = true;
+            midiIsCurrentlyPlaying = true;
         }
 
         transfer |= m_midiIsPlaying;

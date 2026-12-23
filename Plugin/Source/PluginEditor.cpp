@@ -1123,7 +1123,7 @@ void PluginEditor::showSettingsMenu() {
             m_processor.activeChannelsEdited();
             m_processor.getClient().reconnect();
         });
-        subm.addItem("Enable Main channels only...", [this] {
+        subm.addItem("Main output only (one stereo pair)", [this] {
             m_processor.getActiveChannels().setOutputRangeActive(false);
             for (int c = 0; c < m_processor.getMainBusNumOutputChannels(); c++) {
                 m_processor.getActiveChannels().setOutputActive(c);
@@ -1134,7 +1134,7 @@ void PluginEditor::showSettingsMenu() {
         // every active output costs network bandwidth, even if it is silent
         for (int num : {2, 4, 8}) {
             if (num < m_processor.getBusCount(false)) {
-                subm.addItem("Enable outputs 1-" + String(num) + " only...", [this, num] {
+                subm.addItem("First " + String(num) + " outputs only (" + String(num) + " stereo pairs)", [this, num] {
                     m_processor.getActiveChannels().setOutputRangeActive(false);
                     int channels = 0;
                     for (int b = 0; b < num; b++) {
