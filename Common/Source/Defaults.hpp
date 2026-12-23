@@ -25,7 +25,6 @@ static const String PLUGIN_TRAY_SOCK = "plugin-tray.sock";
 static const String SERVER_SOCK = "server-{id}.sock";
 static const String WORKER_SOCK = "worker-{id}-{n}.sock";
 
-static constexpr uint32 KEEP_LOADED_CLIENT_TIMEOUT = 60000;
 static constexpr int KEEP_LOADED_MINUTES = 120;
 
 // How long (ms) the message thread of a sandbox might be blocked by a plugin before the process gets terminated

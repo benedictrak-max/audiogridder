@@ -176,6 +176,11 @@ void AudioWorker::run() {
         logln("audio processor error: " << m_error);
     }
 
+    // don't let the client wait for a timeout
+    if (nullptr != m_socket) {
+        m_socket->close();
+    }
+
     logln("audio processor terminated");
 }
 

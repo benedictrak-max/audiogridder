@@ -14,9 +14,12 @@
 
 #ifdef JUCE_WINDOWS
 #include <winsock2.h>
+#include <mstcpip.h>
 #include <windows.h>
 #else
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <fcntl.h>
 #include <poll.h>
 #endif
@@ -203,6 +206,31 @@ void setupAudioSocket(StreamingSocket* socket) {
         setsockopt(handle, SOL_SOCKET, SO_NOSIGPIPE, (const char*)&on, sizeof(on));
 #endif
     }
+}
+
+void setKeepAlive(StreamingSocket* socket) {
+    if (nullptr == socket || !socket->isConnected()) {
+        return;
+    }
+    auto handle = socket->getRawSocketHandle();
+#ifdef JUCE_WINDOWS
+    tcp_keepalive ka;
+    ka.onoff = 1;
+    ka.keepalivetime = 30000;
+    ka.keepaliveinterval = 3000;  // the number of probes is 10
+    DWORD ret = 0;
+    WSAIoctl((SOCKET)handle, SIO_KEEPALIVE_VALS, &ka, sizeof(ka), nullptr, 0, &ret, nullptr, nullptr);
+#else
+    int on = 1, idle = 30, interval = 3, count = 10;
+    setsockopt(handle, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+#ifdef JUCE_MAC
+    setsockopt(handle, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
+#else
+    setsockopt(handle, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+    setsockopt(handle, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    setsockopt(handle, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+#endif
 }
 
 bool setNonBlocking(int handle) noexcept {

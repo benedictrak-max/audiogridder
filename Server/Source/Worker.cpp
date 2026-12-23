@@ -83,6 +83,7 @@ void Worker::run() {
     m_cmdIn.reset(accept(m_masterSocket.get(), 5000));
     if (nullptr != m_cmdIn && m_cmdIn->isConnected()) {
         logln("client connected " << m_cmdIn->getHostName());
+        setKeepAlive(m_cmdIn.get());
     } else {
         logln("no client, giving up");
         return;
@@ -132,7 +133,6 @@ void Worker::run() {
     // enter message loop
     logln("command processor started");
     bool keepLoaded = m_cfg.isFlag(HandshakeRequest::KEEP_LOADED);
-    auto lastMessage = Time::getMillisecondCounter();
     while (!threadShouldExit() && nullptr != m_cmdIn && m_cmdIn->isConnected() && m_audio->isOkNoLock() &&
            m_screen->isOkNoLock()) {
         MessageHelper::Error e;
@@ -225,14 +225,8 @@ void Worker::run() {
                 default:
                     logln("unknown message type " << msg->getType());
             }
-            lastMessage = Time::getMillisecondCounter();
         } else if (e.code != MessageHelper::E_TIMEOUT) {
             logln("failed to get next message: " << e.toString());
-            break;
-        } else if (keepLoaded && Time::getMillisecondCounter() - lastMessage > Defaults::KEEP_LOADED_CLIENT_TIMEOUT) {
-            // Clients ask for the CPU load every few seconds. If the client computer went to sleep or crashed, nobody
-            // closes the connection.
-            logln("client is not responding, giving up on this connection");
             break;
         }
     }

@@ -90,6 +90,10 @@ bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::
 // Prepare a connected socket for having several audio blocks in flight
 void setupAudioSocket(StreamingSocket* socket);
 
+// Let the OS find out if the other computer is gone (crashed, sleeping, unplugged) while nothing is sent. The connection
+// fails after about a minute then.
+void setKeepAlive(StreamingSocket* socket);
+
 bool setNonBlocking(int handle) noexcept;
 StreamingSocket* accept(StreamingSocket*, int timeoutMs = 1000, std::function<bool()> abortFn = nullptr);
 
