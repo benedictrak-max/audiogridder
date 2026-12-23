@@ -123,7 +123,7 @@ int ServiceResponder::handleRecord(int sock, const struct sockaddr* from, size_t
             j["UUID"] = m_uuid.toString().toStdString();
             j["LM"] = m_localMode;
             j["LOAD"] = CPUInfo::getUsage();
-            j["V"] = AUDIOGRIDDER_VERSION;
+            j["V"] = AUDIOGRIDDER_VERSION_NUM;
 
             String txtInfoRecord;
 

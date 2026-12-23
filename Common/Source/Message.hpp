@@ -83,6 +83,13 @@ bool send(StreamingSocket* socket, const char* data, int size, MessageHelper::Er
 bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds = 0, MessageHelper::Error* e = nullptr,
           Meter* metric = nullptr);
 
+// Send without touching the read lock of the socket, so that another thread can read from it at the same time
+bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::function<bool()> abortFn,
+                      MessageHelper::Error* e = nullptr, Meter* metric = nullptr);
+
+// Prepare a connected socket for having several audio blocks in flight
+void setupAudioSocket(StreamingSocket* socket);
+
 bool setNonBlocking(int handle) noexcept;
 StreamingSocket* accept(StreamingSocket*, int timeoutMs = 1000, std::function<bool()> abortFn = nullptr);
 
@@ -103,11 +110,14 @@ struct HandshakeRequest {
     uint8 flags;
     uint8 unused1;
     uint64 activeChannels;
-    uint16 unused2;
+    uint16 session;  // Random number per plugin instance, only used with KEEP_LOADED
 
-    enum FLAGS : uint8 { NO_PLUGINLIST_FILTER = 1 };
+    // KEEP_LOADED: clientId is permanent (stored in the DAW project) and the server should keep the instruments in
+    // memory after the client disconnects. Servers without support for it ignore the flag.
+    // SKIP_SILENT: the client understands audio messages without the data of silent channels.
+    enum FLAGS : uint8 { NO_PLUGINLIST_FILTER = 1, KEEP_LOADED = 2, SKIP_SILENT = 4 };
     void setFlag(uint8 f) { flags |= f; }
-    bool isFlag(uint8 f) { return (flags & f) == f; }
+    bool isFlag(uint8 f) const { return (flags & f) == f; }
 
     json toJson() const {
         json j;
@@ -121,6 +131,7 @@ struct HandshakeRequest {
         j["clientId"] = clientId;
         j["flags"] = flags;
         j["activeChannels"] = activeChannels;
+        j["session"] = session;
         return j;
     }
 
@@ -135,6 +146,7 @@ struct HandshakeRequest {
         clientId = j["clientId"].get<uint64>();
         flags = j["flags"].get<uint8>();
         activeChannels = j["activeChannels"].get<uint64>();
+        session = j.value("session", (uint16)0);
     }
 };
 
@@ -149,7 +161,7 @@ struct HandshakeResponse {
     uint32 unused5;
     uint32 unused6;
 
-    enum FLAGS : uint32 { SANDBOX_ENABLED = 1, LOCAL_MODE = 2 };
+    enum FLAGS : uint32 { SANDBOX_ENABLED = 1, LOCAL_MODE = 2, SKIP_SILENT = 4 };
     void setFlag(uint32 f) { flags |= f; }
     bool isFlag(uint32 f) { return (flags & f) == f; }
 };
@@ -191,6 +203,10 @@ class AudioMessage : public LogTagDelegate {
 
     int getLatencySamples() const { return m_resHeader.latencySamples; }
 
+    // Both sides have to agree on this: Responses contain a bit mask of the channels that are not silent, only these
+    // are sent
+    void setSkipSilent(bool b) { m_skipSilent = b; }
+
     template <typename T>
     bool sendToServer(StreamingSocket* socket, AudioBuffer<T>& buffer, MidiBuffer& midi,
                       AudioPlayHead::PositionInfo& posInfo, int channelsRequested, int samplesRequested,
@@ -231,6 +247,31 @@ class AudioMessage : public LogTagDelegate {
         return true;
     }
 
+    // Same format as sendToServer(), but as one piece of memory, to be sent at once
+    template <typename T>
+    void serializeToServer(MemoryOutputStream& out, AudioBuffer<T>& buffer, MidiBuffer& midi,
+                           AudioPlayHead::PositionInfo& posInfo, int channelsRequested, int samplesRequested) {
+        m_reqHeader.channels = buffer.getNumChannels();
+        m_reqHeader.samples = buffer.getNumSamples();
+        m_reqHeader.channelsRequested = channelsRequested > -1 ? channelsRequested : buffer.getNumChannels();
+        m_reqHeader.samplesRequested = samplesRequested > -1 ? samplesRequested : buffer.getNumSamples();
+        m_reqHeader.isDouble = std::is_same<T, double>::value;
+        m_reqHeader.numMidiEvents = midi.getNumEvents();
+        m_reqHeader.traceId = TimeTrace::getTraceId();
+        out.write(&m_reqHeader, sizeof(m_reqHeader));
+        for (int chan = 0; chan < m_reqHeader.channels; ++chan) {
+            out.write(buffer.getReadPointer(chan), (size_t)m_reqHeader.samples * sizeof(T));
+        }
+        MidiHeader midiHdr;
+        for (auto midiIt = midi.begin(); midiIt != midi.end(); midiIt++) {
+            midiHdr.size = (*midiIt).numBytes;
+            midiHdr.sampleNumber = (*midiIt).samplePosition;
+            out.write(&midiHdr, sizeof(midiHdr));
+            out.write((*midiIt).data, (size_t)midiHdr.size);
+        }
+        out.write(&posInfo, sizeof(posInfo));
+    }
+
     template <typename T>
     bool sendToClient(StreamingSocket* socket, AudioBuffer<T>& buffer, MidiBuffer& midi, int latencySamples,
                       int channelsToSend, MessageHelper::Error* e, Meter& metric) {
@@ -243,7 +284,21 @@ class AudioMessage : public LogTagDelegate {
             if (!send(socket, reinterpret_cast<const char*>(&m_resHeader), sizeof(m_resHeader), e, &metric)) {
                 return false;
             }
+            uint64 mask = ~(uint64)0;
+            if (m_skipSilent) {
+                for (int chan = 0; chan < jmin(64, m_resHeader.channels); ++chan) {
+                    if (buffer.getMagnitude(chan, 0, m_resHeader.samples) == (T)0) {
+                        mask &= ~((uint64)1 << chan);
+                    }
+                }
+                if (!send(socket, reinterpret_cast<const char*>(&mask), sizeof(mask), e, &metric)) {
+                    return false;
+                }
+            }
             for (int chan = 0; chan < m_resHeader.channels; ++chan) {
+                if (chan < 64 && (mask & ((uint64)1 << chan)) == 0) {
+                    continue;
+                }
                 if (!send(socket, reinterpret_cast<const char*>(buffer.getReadPointer(chan)),
                           m_resHeader.samples * (int)sizeof(T), e, &metric)) {
                     return false;
@@ -271,6 +326,12 @@ class AudioMessage : public LogTagDelegate {
         if (nullptr != socket && socket->isConnected()) {
             if (!read(socket, &m_resHeader, sizeof(m_resHeader), 1000, e, &metric)) {
                 MessageHelper::seterrstr(e, "response header");
+                return false;
+            }
+
+            uint64 mask = ~(uint64)0;
+            if (m_skipSilent && !read(socket, &mask, sizeof(mask), 1000, e, &metric)) {
+                MessageHelper::seterrstr(e, "channel mask");
                 return false;
             }
 
@@ -309,6 +370,10 @@ class AudioMessage : public LogTagDelegate {
 
             auto readAudio = [&](AudioBuffer<T>* targetBuffer) {
                 for (int chan = 0; chan < m_resHeader.channels; ++chan) {
+                    if (chan < 64 && (mask & ((uint64)1 << chan)) == 0) {
+                        targetBuffer->clear(chan, 0, m_resHeader.samples);
+                        continue;
+                    }
                     if (!read(socket, targetBuffer->getWritePointer(chan), m_resHeader.samples * (int)sizeof(T), 1000,
                               e, &metric)) {
                         MessageHelper::seterrstr(e, "audio data");
@@ -428,6 +493,7 @@ class AudioMessage : public LogTagDelegate {
   private:
     RequestHeader m_reqHeader;
     ResponseHeader m_resHeader;
+    bool m_skipSilent = false;
 };
 
 /*
@@ -1154,7 +1220,7 @@ struct PluginTrayMessage : JsonMessage {
 };
 
 struct SandboxMessage : JsonMessage {
-    enum Type : JsonMessage::Type { CONFIG, SANDBOX_PORT, SHOW_EDITOR, HIDE_EDITOR, METRICS };
+    enum Type : JsonMessage::Type { CONFIG, SANDBOX_PORT, SHOW_EDITOR, HIDE_EDITOR, METRICS, ATTACH, PARKED };
     SandboxMessage() {}
     SandboxMessage(Type t, const json& d) : JsonMessage(t, d) {}
     SandboxMessage(Type t, const json& d, const String& i) : JsonMessage(t, d, i) {}

@@ -57,7 +57,16 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     Array<std::pair<short, short>> getAUChannelInfo() const override;
 
-    bool canAddBus(bool /*isInput*/) const override { return true; }
+    bool canAddBus(bool isInput) const override {
+#if JucePlugin_IsSynth
+        // Refuse more outputs than we can stream (new buses are stereo), otherwise the host only finds out when
+        // initializing the plugin.
+        return !isInput && getTotalNumOutputChannels() + 2 <= Defaults::PLUGIN_CHANNELS_OUT;
+#else
+        ignoreUnused(isInput);
+        return true;
+#endif
+    }
     bool canRemoveBus(bool /*isInput*/) const override { return true; }
     void numChannelsChanged() override;
 
@@ -270,10 +279,35 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     ChannelSet& getActiveChannels() { return m_activeChannels; }
 
-    void updateChannelMapping() {
-        m_channelMapper.createPluginMapping(m_activeChannels);
-        m_channelMapper.print();
+    // Everything the audio thread needs to know about active channels. Never modified after being published, so the
+    // audio thread can keep using its copy while the message thread installs a new one.
+    struct ChannelRouting {
+        ChannelSet active;
+        ChannelMapper mapper;
+        ChannelRouting(LogTag* tag, const ChannelSet& a) : active(a), mapper(tag) { mapper.createPluginMapping(a); }
+    };
+
+    std::shared_ptr<const ChannelRouting> getChannelRouting() const {
+        const SpinLock::ScopedLockType lock(m_channelRoutingLock);
+        return m_channelRouting;
     }
+
+    void updateChannelMapping() {
+        std::shared_ptr<const ChannelRouting> routing = std::make_shared<ChannelRouting>(this, m_activeChannels);
+        routing->mapper.print();
+        const SpinLock::ScopedLockType lock(m_channelRoutingLock);
+        m_channelRouting.swap(routing);
+    }
+
+    // The user changed the active channels, from now on hosts changing the bus layout must not reset them
+    void activeChannelsEdited() {
+        // this is followed by a reconnect, which would drop the latest changes made in the plugin
+        getState(false);
+        m_activeChannelsCustom = true;
+        updateChannelMapping();
+    }
+
+    void setDefaultActiveChannels();
 
     int getNumOfLoadedPlugins() { return (int)m_loadedPluginsCount; }
 
@@ -387,6 +421,19 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     void setDisableRecents(bool b) { m_disableRecents = b; }
     bool getKeepEditorOpen() const { return m_keepEditorOpen; }
     void setKeepEditorOpen(bool b) { m_keepEditorOpen = b; }
+    // Keep instruments in the memory of the server, when the project gets closed
+    bool getKeepLoaded() const { return m_keepLoaded; }
+    void setKeepLoaded(bool b) { m_keepLoaded = b; }
+    bool useKeepLoaded() const {
+#if JucePlugin_IsSynth
+        return m_keepLoaded;
+#else
+        return false;
+#endif
+    }
+    uint64 getPermanentId() const { return m_permanentId; }
+    uint16 getSession() const { return m_session; }
+
     bool getBypassWhenNotConnected() const { return m_bypassWhenNotConnected; }
     void setBypassWhenNotConnected(bool b) { m_bypassWhenNotConnected = b; }
     bool getBufferSizeByPlugin() const { return m_bufferSizeByPlugin; }
@@ -537,8 +584,24 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     SyncRemoteMode m_syncRemote = SYNC_WITH_EDITOR;
 
+    std::atomic_bool m_keepLoaded{true};
+    std::atomic<uint64> m_permanentId{0};  // stored in the project
+    uint16 m_session = 0;                  // this instance
+    // Incremented when a state gets restored, m_stateOnServer is the last one that made it to the server. Both are
+    // protected by m_loadedPluginsSyncMtx.
+    uint64 m_stateCount = 1, m_stateOnServer = 0;
+
+    // No two instances in this process must use the same id (copied tracks, copies of a project)
+    static std::map<uint64, PluginProcessor*> m_permanentIds;
+    static std::mutex m_permanentIdsMtx;
+    void setPermanentId(uint64 id);
+    void waitForReconnect();
+
+    const WrapperType m_pluginWrapperType;
     ChannelSet m_activeChannels;
-    ChannelMapper m_channelMapper;
+    bool m_activeChannelsCustom = false;
+    std::shared_ptr<const ChannelRouting> m_channelRouting;
+    SpinLock m_channelRoutingLock;
 
     bool m_activeMidiNotes[128];
     bool m_midiIsPlaying = false;

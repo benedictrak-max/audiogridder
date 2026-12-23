@@ -249,7 +249,7 @@ void App::initialise(const String& commandLineParameters) {
                     uint32 ec = 0;
                     bool done = false;
                     do {
-                        if (proc.start(procArgs)) {
+                        if (proc.start(procArgs, 0)) {  // no pipe, nobody reads it
                             while (proc.isRunning()) {
                                 Thread::sleep(100);
                                 if (m_stopChild) {
@@ -301,7 +301,7 @@ void App::initialise(const String& commandLineParameters) {
                         procArgs.add(File::getSpecialLocation(File::currentExecutableFile).getFullPathName());
                         procArgs.addArray(args);
                         procArgs.addArray({"-id", String(id)});
-                        proc.start(procArgs);
+                        proc.start(procArgs, 0);  // no pipe, nobody reads it
                     }
                     for (int i = 0; i < ids.size(); i++) {
                         auto& proc = masters[(size_t)i];
@@ -717,6 +717,10 @@ PopupMenu App::getMenuForIndex(int topLevelMenuIndex, const String& menuName) {
                 windowToFront(m_statsWindow.get());
             }
         });
+        menu.addSeparator();
+        int parked = nullptr != m_server ? m_server->getNumParked() : 0;
+        menu.addItem("Unload kept instruments (" + String(parked) + ")", enabled && parked > 0, false,
+                     [this] { m_server->unloadParked(); });
         menu.addSeparator();
         menu.addItem("Rescan", enabled, false, [this] { restartServer(true); });
         menu.addItem("Wipe Cache & Rescan", enabled, false, [this] {

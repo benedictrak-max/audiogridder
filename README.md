@@ -1,4 +1,87 @@
-# AudioGridder
+# AudioGridder – unofficial community build
+
+This is a fork of [AudioGridder](https://github.com/apohl79/audiogridder) 1.2.0 by Andreas Pohl. It is **not** an
+official release and not supported by him. It makes AudioGridder work with **Logic Pro 13** and fixes freezes and dropouts.
+
+AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
+orchestral libraries on a Windows PC.
+
+**[Download](../../releases)** · [What is different](#what-is-different) · [Install](#install) · [Problems](#problems)
+
+## What is different
+
+**Logic Pro**
+- "AGridder (inst)" shows up in Logic 13 and passes the Audio Unit validation.
+- Multi-output instruments work without activating every channel by hand
+  ([#1191](https://github.com/apohl79/audiogridder/discussions/1191)). One click limits it to the outputs you use.
+- Network discovery no longer uses a full CPU core when the DAW has more than about 1000 files open.
+
+**Freezes**
+- Instruments that print log messages (such as Kontakt 8) no longer freeze after a few instrument changes.
+- No deadlock with VST3 plugins that ask the host for a restart while they are loading or being activated.
+- Plugins never wait for the network when they change many parameters at once.
+- An instrument that hangs anyway is ended and reloaded when you reconnect.
+
+**Dropouts**
+- A lost network packet no longer stops the audio for 200-350 ms. Audio blocks are sent ahead instead of one by one.
+- Silent outputs are not sent over the network.
+- Streaming the plugin window takes less bandwidth and CPU time.
+
+**Keep samples loaded**
+- Close a project and open it again: the instruments are still in the memory of the server and reconnect within seconds.
+  They get unloaded after 2 hours, or if memory runs low. This needs Sandbox Mode "Chain Isolation" on the server, which is the
+  default. Switch it off with "Keep Loaded on Server" in the plugin menu.
+
+The new plugin works with the original 1.2.0 server and the other way round. You get all of the above only with both.
+
+## Install
+
+| | |
+|---|---|
+| Computer that runs the instruments (Windows, 64 bit) | `AudioGridderServer_..._Windows.exe` |
+| Mac with your DAW (Apple silicon) | `AudioGridderPlugin_..._macOS-AppleSilicon.pkg` |
+| Windows PC with your DAW | `AudioGridderPlugin_..._Windows.exe` |
+
+1. Quit your DAW and the AudioGridder server. The installers replace version 1.2.0 of the same component.
+2. The files are **not signed** with a paid developer certificate, so your computer warns you.
+   macOS: try to open the file once, then System Settings > Privacy & Security > "Open Anyway".
+   Windows: "More info" > "Run anyway". Every release lists the SHA-256 checksums.
+3. Logic: restart the Mac, then rescan "AGridder (inst)" in the Plug-in Manager.
+
+To go back, install the original from [audiogridder.com](https://audiogridder.com).
+
+Not included: VST2 and AAX, Intel Macs, the macOS and Linux servers. The server loads VST3 plugins only.
+
+## Problems
+
+Please open an [issue](../../issues) here, not in the original project. Add your DAW, both operating systems, the plugin
+you loaded and the logs (macOS `~/Library/Logs/AudioGridder`, Windows `%APPDATA%\AudioGridder`). Logs contain the names of
+your computers and plugins.
+
+**Dropouts?** Use a cable, not Wi-Fi, and set the buffer to 8-12 blocks. If the log on the DAW side says "read queue empty" again
+and again, packets get lost: check network drivers, cables and switches first.
+
+## Build it yourself
+
+GitHub builds the installers, see [build.yml](.github/workflows/build.yml). Fork this repository, enable Actions, and download
+the result from the Actions tab. The prebuilt libraries come from
+[audiogridder-deps](https://github.com/apohl79/audiogridder-deps).
+
+## Credits and licences
+
+AudioGridder is by [Andreas Pohl](https://github.com/apohl79/audiogridder) and its contributors. **If you like it, please
+[donate to him](https://audiogridder.com).** The channel setup for Logic follows an idea of the
+[SenadSRL fork](https://github.com/SenadSRL/audiogridder). 
+The fixes in this fork were made by two: the owner of this repository tracked down the problems on a real Logic, Kontakt and
+orchestral setup and tested the fixes there. **[Claude](https://claude.ai)** by Anthropic analysed the code and wrote them.
+This is not an official project of Anthropic either.
+
+See [LICENSES.md](LICENSES.md).
+
+---
+
+# Original readme
+
 
 AudioGridder is a network bridge for audio and MIDI that allows for offloading
 the DSP processing of audio plugins to remote computers running macOS or

@@ -22,9 +22,23 @@
 
 namespace e47 {
 
+std::map<uint64, PluginProcessor*> PluginProcessor::m_permanentIds;
+std::mutex PluginProcessor::m_permanentIdsMtx;
+
+void PluginProcessor::setPermanentId(uint64 id) {
+    traceScope();
+    std::lock_guard<std::mutex> lock(m_permanentIdsMtx);
+    if (id == 0 || m_permanentIds.find(id) != m_permanentIds.end()) {
+        return;
+    }
+    m_permanentIds.erase(m_permanentId);
+    m_permanentIds[id] = this;
+    m_permanentId = id;
+}
+
 PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
     : AudioProcessor(createBusesProperties(wt)),
-      m_channelMapper(this),
+      m_pluginWrapperType(wt),
       m_processingDurationGlobal(TimeStatistic::getDuration("audio_process")) {
     initAsyncFunctors();
 
@@ -92,17 +106,16 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
         addParameter(pparam);
     }
 
-#if JucePlugin_IsSynth
-    // activate main outs per default
-    for (int c = 0; c < getMainBusNumOutputChannels(); c++) {
-        m_activeChannels.setOutputActive(c);
-    }
-#elif !JucePlugin_IsMidiEffect
-    // activate all input/output channels per default
-    m_activeChannels.setRangeActive();
-#endif
+    setDefaultActiveChannels();
+    updateChannelMapping();
 
-    m_channelMapper.setLogTagSource(this);
+    {
+        Random rnd(Uuid().hash() ^ (uint64)Time::getHighResolutionTicks());
+        while (m_permanentId == 0) {
+            setPermanentId((uint64)rnd.nextInt64());
+        }
+        m_session = (uint16)(rnd.nextInt(65535) + 1);
+    }
 
     // load plugins on reconnect
     m_client->setOnConnectCallback(safeLambda([this] {
@@ -114,11 +127,12 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
         {
             std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
             bool allOk = true;
+            bool sameState = m_stateCount == m_stateOnServer;
             for (auto& p : m_loadedPlugins) {
                 logln("loading " << p.name << " (" << p.id << ") [on connect]... ");
                 bool scDisabled;
                 p.ok = m_client->addPlugin(p.id, p.presets, p.params, p.hasEditor, scDisabled, p.settings, p.layout,
-                                           p.monoChannels.toInt(), p.error);
+                                           p.monoChannels.toInt(), p.error, sameState);
                 if (p.ok) {
                     logln("...ok");
                     updLatency = true;
@@ -144,6 +158,7 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
                 idx++;
             }
             m_loadedPluginsOk = allOk;
+            m_stateOnServer = allOk ? m_stateCount : 0;
         }
         m_client->setLoadedPluginsString(getLoadedPluginsString());
 
@@ -224,6 +239,10 @@ PluginProcessor::~PluginProcessor() {
         StatisticsWindow::hide();
     }
     logln("plugin shutdown: cleaning up");
+    {
+        std::lock_guard<std::mutex> lock(m_permanentIdsMtx);
+        m_permanentIds.erase(m_permanentId);
+    }
     WindowPositions::cleanup();
     Metrics::cleanup();
     ServiceReceiver::cleanup(m_instId.hash());
@@ -306,6 +325,7 @@ void PluginProcessor::loadConfig(const json& j, bool isUpdate) {
     m_disableRecents = jsonGetValue(j, "DisableRecents", m_disableRecents);
     m_keepEditorOpen = jsonGetValue(j, "KeepEditorOpen", m_keepEditorOpen);
     m_bypassWhenNotConnected = jsonGetValue(j, "BypassWhenNotConnected", m_bypassWhenNotConnected.load());
+    m_keepLoaded = jsonGetValue(j, "KeepLoaded", m_keepLoaded.load());
     m_client->FIXED_OUTBOUND_BUFFER = jsonGetValue(j, "FixedOutboundBuffer", m_client->FIXED_OUTBOUND_BUFFER.load());
     m_processingTraceTresholdMs = jsonGetValue(j, "ProcessingTraceTresholdMs", m_processingTraceTresholdMs);
     m_client->LIVE_MODE = jsonGetValue(j, "LiveMode", m_client->LIVE_MODE.load());
@@ -358,6 +378,7 @@ void PluginProcessor::saveConfig(int numOfBuffers, bool saveBufferDefaults) {
     jcfg["DisableRecents"] = m_disableRecents;
     jcfg["KeepEditorOpen"] = m_keepEditorOpen;
     jcfg["BypassWhenNotConnected"] = m_bypassWhenNotConnected.load();
+    jcfg["KeepLoaded"] = m_keepLoaded.load();
     jcfg["BufferSettingByPlugin"] = m_bufferSizeByPlugin;
     jcfg["ProcessingTraceTresholdMs"] = m_processingTraceTresholdMs;
     jcfg["LiveMode"] = m_client->LIVE_MODE.load();
@@ -536,6 +557,9 @@ void PluginProcessor::prepareToPlay(double sampleRate, int blckSize) {
     updateChannelMapping();
 
     m_client->init(channelsIn, channelsOut, channelsSC, sampleRate, clientBlockSize, isUsingDoublePrecision());
+    if (!m_client->isReadyLockFree()) {
+        m_loadedPluginsOk = false;  // the client reconnects with the new configuration
+    }
 
     m_prepared = true;
 
@@ -560,6 +584,11 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     ignoreUnused(numInputs);
     ignoreUnused(maxInputs);
     for (auto& outbus : layouts.outputBuses) {
+        // AU: must match getAUChannelInfo(), otherwise the validation fails
+        if (m_pluginWrapperType == WrapperType::wrapperType_AudioUnit && outbus != AudioChannelSet::mono() &&
+            outbus != AudioChannelSet::stereo()) {
+            return false;
+        }
         for (auto ct : outbus.getChannelTypes()) {
             // make sure JuceAU::busIgnoresLayout returns false (see juce_AU_Wrapper.mm)
             if (ct > 255) {
@@ -580,7 +609,10 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 Array<std::pair<short, short>> PluginProcessor::getAUChannelInfo() const {
 #if JucePlugin_IsSynth
     Array<std::pair<short, short>> info;
-    info.add({(short)Defaults::PLUGIN_CHANNELS_IN, (short)-Defaults::PLUGIN_CHANNELS_OUT});
+    // Since macOS 15 Logic validates but does not list an instrument that reports "any layout up to 64 outputs"
+    // (0, -64). Report what a single bus supports, more outputs are available by adding buses.
+    info.add({(short)0, (short)2});
+    info.add({(short)0, (short)1});
     return info;
 #else
     return {};
@@ -589,10 +621,21 @@ Array<std::pair<short, short>> PluginProcessor::getAUChannelInfo() const {
 
 void PluginProcessor::numChannelsChanged() {
     traceScope();
+    // Hosts change the bus layout at any time, also after restoring the state. Keep what the user has selected.
+    if (!m_activeChannelsCustom) {
+        setDefaultActiveChannels();
+    }
+}
+
+void PluginProcessor::setDefaultActiveChannels() {
+    traceScope();
 #if JucePlugin_IsSynth
-    // activate main outs per default
-    m_activeChannels.setOutputRangeActive(false);
-    for (int c = 0; c < getMainBusNumOutputChannels(); c++) {
+    // AU: there are additional outputs only if the user has picked a multi output version of the plugin, so activate
+    // them. Other formats always present all buses, activate the main outs only.
+    int numChannels = m_pluginWrapperType == WrapperType::wrapperType_AudioUnit ? getTotalNumOutputChannels()
+                                                                                : getMainBusNumOutputChannels();
+    m_activeChannels = (uint64)0;
+    for (int c = 0; c < numChannels; c++) {
         m_activeChannels.setOutputActive(c);
     }
 #elif !JucePlugin_IsMidiEffect
@@ -659,7 +702,8 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
     }
 
     // buffer to be send
-    int sendBufChannels = m_activeChannels.getNumActiveChannelsCombined();
+    auto routing = getChannelRouting();
+    int sendBufChannels = routing->active.getNumActiveChannelsCombined();
     AudioBuffer<T>* sendBuffer;
     std::unique_ptr<AudioBuffer<T>> tmpBuffer;
 
@@ -713,7 +757,7 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
     // clear inactive outputs if we need no mapping, as the mapper takes care otherwise
     if (sendBuffer == &buffer) {
         for (int ch = 0; ch < buffer.getNumChannels(); ch++) {
-            if (!m_activeChannels.isOutputActive(ch)) {
+            if (!routing->active.isOutputActive(ch)) {
                 buffer.clear(ch, 0, buffer.getNumSamples());
             }
         }
@@ -753,7 +797,7 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
                 if (nullptr != streamer && m_loadedPluginsOk) {
                     readTimeoutMs = streamer->getReadTimeoutMs();
 
-                    m_channelMapper.map(&buffer, sendBuffer);
+                    routing->mapper.map(&buffer, sendBuffer);
 
                     traceCtx->add("pb_ch_map");
                     traceCtx->startGroup();
@@ -769,7 +813,7 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 
                     traceCtx->finishGroup("pb_read");
 
-                    m_channelMapper.mapReverse(sendBuffer, &buffer);
+                    routing->mapper.mapReverse(sendBuffer, &buffer);
 
                     traceCtx->add("pb_ch_map_reverse");
 
@@ -891,10 +935,31 @@ AudioProcessorEditor* PluginProcessor::createEditor() { return new PluginEditor(
 
 void PluginProcessor::getStateInformation(MemoryBlock& destData) {
     traceScope();
+    waitForReconnect();
     auto j = getState(true);
     auto dump = j.dump();
     destData.append(dump.data(), dump.length());
     saveConfig();
+}
+
+void PluginProcessor::waitForReconnect() {
+    traceScope();
+    // If the client is just reconnecting, the server still has the plugins with the latest changes, that we might not
+    // know about. Saving now would store an outdated state, so give it a moment. Don't block again and again if the
+    // server is gone for good.
+    if (!useKeepLoaded() || m_client->getLastReadyTime() == 0) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+        if (m_loadedPlugins.empty() || m_stateCount != m_stateOnServer) {
+            return;
+        }
+    }
+    while (!(m_client->isReadyLockFree() && m_loadedPluginsOk) &&
+           Time::getMillisecondCounter() - m_client->getLastReadyTime() < 6000) {
+        Thread::sleep(20);
+    }
 }
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes) {
@@ -904,7 +969,7 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes) {
     try {
         json j = json::parse(dump);
         setState(j);
-    } catch (json::parse_error& e) {
+    } catch (json::exception& e) {
         logln("parsing state info failed: " << e.what());
     }
 }
@@ -917,9 +982,11 @@ json PluginProcessor::getState(bool withActiveServer) {
 
     if (withActiveServer) {
         j["activeServerStr"] = m_client->getServer().serialize().toStdString();
+        j["PermanentId"] = m_permanentId.load();
     }
 
     j["ActiveChannels"] = m_activeChannels.toInt();
+    j["ActiveChannelsCustom"] = m_activeChannelsCustom;
     j["NumberOfBuffers"] = getNumBuffers();
     j["LatencySamplesManual"] = m_client->getLatencySamplesManual();
 
@@ -963,12 +1030,29 @@ bool PluginProcessor::setState(const json& j) {
         }
     }
 
+    // Presets don't have an id
+    setPermanentId(jsonGetValue(j, "PermanentId", (uint64)0));
+
     String activeServerStr = jsonGetValue(j, "activeServerStr", String());
     int activeServer = jsonGetValue(j, "activeServer", -1);
 
     if (jsonHasValue(j, "ActiveChannels")) {
-        m_activeChannels = jsonGetValue(j, "ActiveChannels", (uint64)3);
-        m_channelMapper.createPluginMapping(m_activeChannels);
+        auto channels = jsonGetValue(j, "ActiveChannels", (uint64)3);
+        // Older versions did not store if this was a user selection, so see if it is one of their defaults
+#if JucePlugin_IsSynth
+        bool isOldDefault = channels == 1 || channels == 3;
+#elif !JucePlugin_IsMidiEffect
+        bool isOldDefault = channels == std::numeric_limits<uint64>::max();
+#else
+        bool isOldDefault = false;
+#endif
+        m_activeChannelsCustom = jsonGetValue(j, "ActiveChannelsCustom", !isOldDefault);
+        if (m_activeChannelsCustom) {
+            m_activeChannels = channels;
+        } else {
+            setDefaultActiveChannels();
+        }
+        updateChannelMapping();
     }
 
     if (jsonHasValue(j, "NumberOfBuffers") && m_bufferSizeByPlugin) {
@@ -985,6 +1069,7 @@ bool PluginProcessor::setState(const json& j) {
     {
         std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
         m_loadedPluginsCount = 0;
+        m_stateCount++;
         m_loadedPlugins.clear();
         m_loadedPluginsOk = false;
         m_activePlugin = -1;

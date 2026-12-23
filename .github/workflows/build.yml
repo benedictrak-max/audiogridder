@@ -1,0 +1,152 @@
+name: Build
+
+# Every push builds installers (Actions tab -> run -> Artifacts).
+# Pushing a tag like community-1.2.0-1 also creates a draft release with them.
+on:
+  push:
+    branches: [community]
+    tags: ['community-*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEPS_REPO: apohl79/audiogridder-deps
+  DEPS_REV: 6a7a41c06b9ca9d4a260febe79ee1f6e96618e0a
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Get the prebuilt libraries
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.DEPS_REPO }}
+          ref: ${{ env.DEPS_REV }}
+          path: deps
+          sparse-checkout: windows-x86_64
+      - name: Version
+        shell: bash
+        run: |
+          v=$(sed -n 's/^#define AUDIOGRIDDER_VERSION "\(.*\)"/\1/p' Common/Source/Version.hpp)
+          test -n "$v"
+          echo "AG_VERSION=$v" >> "$GITHUB_ENV"
+      - name: Configure
+        shell: bash
+        run: >
+          cmake -B build -G "Visual Studio 17 2022" -A x64
+          -DAG_DEPS_ROOT="$(cygpath -m "$PWD")/deps/windows-x86_64"
+          -DAG_ENABLE_CODE_SIGNING=OFF
+      - name: Build
+        shell: bash
+        run: >
+          cmake --build build --config RelWithDebInfo --parallel
+          --target AudioGridderServer AudioGridderPluginTray AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3
+      - name: Collect
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force stage/server, stage/vst3, stage/tray, dist | Out-Null
+          function Take($name, $dest) {
+            $f = Get-ChildItem build -Recurse -File -Filter $name | Sort-Object Length -Descending | Select-Object -First 1
+            if (-not $f) { throw "Can't find $name" }
+            Copy-Item $f.FullName $dest
+            Write-Host "$($f.FullName) ($($f.Length) bytes)"
+          }
+          Take 'AudioGridderServer.exe' 'stage/server'
+          Take 'AudioGridderPluginTray.exe' 'stage/tray'
+          Take 'AudioGridder.vst3' 'stage/vst3'
+          Take 'AudioGridderInst.vst3' 'stage/vst3'
+          Take 'AudioGridderMidi.vst3' 'stage/vst3'
+      - name: Installers
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          foreach ($s in 'CommunityServer', 'CommunityPlugin') {
+            & $iscc "/DVersion=$env:AG_VERSION" "package\$s.iss"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS (Apple silicon)
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      # the old JUCE uses a screen capture call that is not available when targeting macOS 15
+      MACOSX_DEPLOYMENT_TARGET: '11.1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Get the prebuilt libraries
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.DEPS_REPO }}
+          ref: ${{ env.DEPS_REV }}
+          path: deps
+          sparse-checkout: macos-11.1-arm64
+      - name: Version
+        run: |
+          v=$(sed -n 's/^#define AUDIOGRIDDER_VERSION "\(.*\)"/\1/p' Common/Source/Version.hpp)
+          test -n "$v"
+          echo "AG_VERSION=$v" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DAG_DEPS_ROOT="$PWD/deps/macos-11.1-arm64"
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)"
+          -DAG_MACOS_TARGET=11.1
+          -DAG_WITH_SERVER=OFF -DAG_ENABLE_CODE_SIGNING=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF
+      - name: Build
+        run: >
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+          --target AudioGridderFx_AU AudioGridderInst_AU AudioGridderMidi_AU
+          AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3 AudioGridderPluginTray
+      - name: Installer
+        run: package/buildMacPkg.sh build "$AG_VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*.pkg
+          if-no-files-found: error
+      - name: Audio Unit validation
+        run: |
+          set -o pipefail
+          sudo installer -pkg dist/*.pkg -target /
+          sleep 5
+          auval -v aumu E402 XE47 | tail -20
+
+  release:
+    name: Draft release
+    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/community-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --prerelease \
+            --title "AudioGridder community build ${GITHUB_REF_NAME#community-}" --notes-file RELEASE_NOTES.md

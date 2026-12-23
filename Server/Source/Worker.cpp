@@ -26,7 +26,8 @@ namespace e47 {
 std::atomic_uint32_t Worker::count{0};
 std::atomic_uint32_t Worker::runCount{0};
 
-Worker::Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime)
+Worker::Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime,
+               std::shared_ptr<ProcessorChain> kept, bool sameSession)
     : Thread("Worker"),
       LogTag("worker"),
       m_masterSocket(masterSocket),
@@ -35,6 +36,8 @@ Worker::Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeReq
       m_screen(std::make_shared<ScreenWorker>(this)),
       m_msgFactory(this),
       m_sandboxModeRuntime(sandboxModeRuntime),
+      m_kept(std::move(kept)),
+      m_sameSession(sameSession),
       m_keyWatcher(std::make_unique<KeyWatcher>(this)),
       m_clipboardTracker(std::make_unique<ClipboardTracker>(this)) {
     traceScope();
@@ -49,6 +52,7 @@ Worker::~Worker() {
         m_cmdIn->close();
     }
     waitForThreadAndLog(this, this);
+    m_notifier.stop();
     m_cmdIn.reset();
     m_cmdOut.reset();
     m_audio.reset();
@@ -90,13 +94,14 @@ void Worker::run() {
         logln("failed to establish command connection");
         return;
     }
+    m_notifier.startThread();
 
     std::unique_ptr<StreamingSocket> sock;
 
     // start audio processing
     sock.reset(accept(m_masterSocket.get(), 2000));
     if (nullptr != sock && sock->isConnected()) {
-        m_audio->init(std::move(sock), m_cfg);
+        m_audio->init(std::move(sock), m_cfg, std::move(m_kept));
         RealtimeOptions opts;
         opts.workDurationMs = (uint32)lround(m_cfg.samplesPerBlock / m_cfg.sampleRate * 1000) - 1;
         m_audio->startRealtimeThread(opts);
@@ -126,12 +131,21 @@ void Worker::run() {
 
     // enter message loop
     logln("command processor started");
+    bool keepLoaded = m_cfg.isFlag(HandshakeRequest::KEEP_LOADED);
+    auto lastMessage = Time::getMillisecondCounter();
     while (!threadShouldExit() && nullptr != m_cmdIn && m_cmdIn->isConnected() && m_audio->isOkNoLock() &&
            m_screen->isOkNoLock()) {
         MessageHelper::Error e;
         std::shared_ptr<Message<Any>> msg;
         msg = m_msgFactory.getNextMessage(m_cmdIn.get(), &e);
         if (nullptr != msg) {
+            if (keepLoaded) {
+                auto type = msg->getType();
+                if (type != AddPlugin::Type && type != BypassPlugin::Type && type != UnbypassPlugin::Type) {
+                    // the client is done with loading its plugins
+                    m_audio->unloadUnused();
+                }
+            }
             switch (msg->getType()) {
                 case Quit::Type:
                     handleMessage(Message<Any>::convert<Quit>(msg));
@@ -211,12 +225,19 @@ void Worker::run() {
                 default:
                     logln("unknown message type " << msg->getType());
             }
+            lastMessage = Time::getMillisecondCounter();
         } else if (e.code != MessageHelper::E_TIMEOUT) {
             logln("failed to get next message: " << e.toString());
+            break;
+        } else if (keepLoaded && Time::getMillisecondCounter() - lastMessage > Defaults::KEEP_LOADED_CLIENT_TIMEOUT) {
+            // Clients ask for the CPU load every few seconds. If the client computer went to sleep or crashed, nobody
+            // closes the connection.
+            logln("client is not responding, giving up on this connection");
             break;
         }
     }
 
+    m_disconnected = true;
     getApp()->setWorkerErrorCallback(getThreadId(), nullptr);
 
     if (nullptr != m_screen) {
@@ -243,6 +264,7 @@ void Worker::shutdown() {
 
 void Worker::handleMessage(std::shared_ptr<Message<Quit>> /* msg */) {
     traceScope();
+    m_quit = true;
     shutdown();
 }
 
@@ -253,12 +275,14 @@ void Worker::handleMessage(std::shared_ptr<Message<AddPlugin>> msg) {
     auto settings = jsonGetValue(jmsg, "settings", String());
     auto layout = jsonGetValue(jmsg, "layout", String());
     auto monoChannels = jsonGetValue(jmsg, "monoChannels", 0ull);
+    // The client did not restore any state since it was connected the last time, so what we have in memory is newer
+    bool keepState = m_sameSession && jsonGetValue(jmsg, "keepState", false);
 
     logln("adding plugin " << id << "...");
 
     String err;
     bool wasSidechainDisabled = m_audio->isSidechainDisabled();
-    bool success = m_audio->addPlugin(id, settings, layout, monoChannels, err);
+    bool success = m_audio->addPlugin(id, settings, layout, monoChannels, err, keepState);
     if (!success) {
         logln("error: " << err);
     }
@@ -292,8 +316,8 @@ void Worker::handleMessage(std::shared_ptr<Message<AddPlugin>> msg) {
                 },
                 [this, ctx = getAsyncContext()](Message<Key>& m) mutable {
                     ctx.execute([this, &m] {
-                        std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-                        m.send(m_cmdOut.get());
+                        auto* keys = PLD(m).getKeyCodes();
+                        sendKeys(std::vector<uint16_t>(keys, keys + PLD(m).getKeyCount()));
                     });
                 },
                 [this, ctx = getAsyncContext()](int idx, bool ok, const String& procErr) mutable {
@@ -696,8 +720,11 @@ void Worker::handleMessage(std::shared_ptr<Message<GetScreenBounds>> /*msg*/) {
     if (isPluginRuntime) {
         // We don't want to block for updating the bounds of a plugin UI in a plugin isolation sandbox, so the response
         // goes back on the "command out" channel.
-        std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-        res.send(m_cmdOut.get());
+        m_notifier.add([this, data = *DATA(res)](StreamingSocket* sock) {
+            Message<ScreenBounds> msg(this);
+            *DATA(msg) = data;
+            msg.send(sock);
+        });
     } else {
         res.send(m_cmdIn.get());
     }
@@ -716,18 +743,20 @@ void Worker::handleMessage(std::shared_ptr<Message<SetMonoChannels>> msg) {
 }
 
 void Worker::sendKeys(const std::vector<uint16_t>& keysToPress) {
-    Message<Key> msg(this);
-    PLD(msg).setData(reinterpret_cast<const char*>(keysToPress.data()),
-                     static_cast<int>(keysToPress.size() * sizeof(uint16_t)));
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.add([this, keysToPress](StreamingSocket* sock) {
+        Message<Key> msg(this);
+        PLD(msg).setData(reinterpret_cast<const char*>(keysToPress.data()),
+                         static_cast<int>(keysToPress.size() * sizeof(uint16_t)));
+        msg.send(sock);
+    });
 }
 
 void Worker::sendClipboard(const String& val) {
-    Message<Clipboard> msg(this);
-    PLD(msg).setString(val);
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.add([this, val](StreamingSocket* sock) {
+        Message<Clipboard> msg(this);
+        PLD(msg).setString(val);
+        msg.send(sock);
+    });
 }
 
 bool Worker::KeyWatcher::keyPressed(const KeyPress& kp, Component*) {
@@ -866,46 +895,141 @@ bool Worker::KeyWatcher::keyPressed(const KeyPress& kp, Component*) {
 }
 
 void Worker::sendParamValueChange(int idx, int channel, int paramIdx, float val) {
-    Message<ParameterValue> msg(this);
-    DATA(msg)->idx = idx;
-    DATA(msg)->paramIdx = paramIdx;
-    DATA(msg)->value = val;
-    DATA(msg)->channel = channel;
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.addParamValue(idx, channel, paramIdx, val);
 }
 
 void Worker::sendParamGestureChange(int idx, int channel, int paramIdx, bool guestureIsStarting) {
-    Message<ParameterGesture> msg(this);
-    DATA(msg)->idx = idx;
-    DATA(msg)->paramIdx = paramIdx;
-    DATA(msg)->gestureIsStarting = guestureIsStarting;
-    DATA(msg)->channel = channel;
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.addParamGesture(idx, channel, paramIdx, guestureIsStarting);
 }
 
 void Worker::sendStatusChange(int idx, bool ok, const String& err) {
     logln("sending plugin status (index=" << idx << ", ok=" << (int)ok << ", err=" << err << ")");
-    Message<PluginStatus> msg(this);
-    PLD(msg).setJson({{"idx", idx}, {"ok", ok}, {"err", err.toStdString()}});
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.add([this, idx, ok, e = err.toStdString()](StreamingSocket* sock) {
+        Message<PluginStatus> msg(this);
+        PLD(msg).setJson({{"idx", idx}, {"ok", ok}, {"err", e}});
+        msg.send(sock);
+    });
 }
 
 void Worker::sendHideEditor(int idx) {
     logln("sending hide editor (index=" << idx << ")");
-    Message<HidePlugin> msg(this);
-    PLD(msg).setNumber(idx);
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.add([this, idx](StreamingSocket* sock) {
+        Message<HidePlugin> msg(this);
+        PLD(msg).setNumber(idx);
+        msg.send(sock);
+    });
 }
 
 void Worker::sendError(const String& error) {
-    Message<ServerError> msg(this);
-    PLD(msg).setString(error);
-    std::lock_guard<std::mutex> lock(m_cmdOutMtx);
-    msg.send(m_cmdOut.get());
+    m_notifier.add([this, error](StreamingSocket* sock) {
+        Message<ServerError> msg(this);
+        PLD(msg).setString(error);
+        msg.send(sock);
+    });
+}
+
+void Worker::Notifier::run() {
+    while (!threadShouldExit()) {
+        Item item;
+        float value = 0.0f;
+        {
+            std::unique_lock<std::mutex> lock(m_mtx);
+            m_cv.wait(lock, [this] { return !m_items.empty() || threadShouldExit(); });
+            if (threadShouldExit()) {
+                break;
+            }
+        }
+        // Wait until the client reads. A message must not be sent partly.
+        auto* sock = m_worker.m_cmdOut.get();
+        if (nullptr == sock || !sock->isConnected()) {
+            std::lock_guard<std::mutex> lock(m_mtx);
+            m_items.clear();
+            m_values.clear();
+            continue;
+        }
+        auto ready = sock->waitUntilReady(false, 100);
+        if (ready < 0) {
+            Thread::sleep(10);
+        }
+        if (ready <= 0) {
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mtx);
+            if (m_items.empty()) {
+                continue;
+            }
+            item = std::move(m_items.front());
+            m_items.pop_front();
+            if (nullptr != item.value) {
+                value = *item.value;
+                m_values.erase(item.key);
+            }
+        }
+        if (nullptr != item.value) {
+            Message<ParameterValue> msg(&m_worker);
+            DATA(msg)->idx = std::get<0>(item.key);
+            DATA(msg)->channel = std::get<1>(item.key);
+            DATA(msg)->paramIdx = std::get<2>(item.key);
+            DATA(msg)->value = value;
+            msg.send(sock);
+        } else {
+            item.fn(sock);
+        }
+    }
+}
+
+void Worker::Notifier::stop() {
+    signalThreadShouldExit();
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_cv.notify_all();
+    }
+    waitForThreadToExit(-1);
+}
+
+void Worker::Notifier::push(Item&& item) {
+    if (m_items.size() >= MAX_ITEMS) {
+        return;
+    }
+    m_items.push_back(std::move(item));
+    m_cv.notify_one();
+}
+
+void Worker::Notifier::add(std::function<void(StreamingSocket*)> fn) {
+    std::lock_guard<std::mutex> lock(m_mtx);
+    push({std::move(fn), {}, nullptr});
+}
+
+void Worker::Notifier::addParamValue(int idx, int channel, int paramIdx, float val) {
+    ParamKey key{idx, channel, paramIdx};
+    std::lock_guard<std::mutex> lock(m_mtx);
+    auto it = m_values.find(key);
+    if (it != m_values.end()) {
+        if (auto v = it->second.lock()) {
+            *v = val;
+            return;
+        }
+    }
+    auto v = std::make_shared<float>(val);
+    m_values[key] = v;
+    push({nullptr, key, v});
+}
+
+void Worker::Notifier::addParamGesture(int idx, int channel, int paramIdx, bool isStarting) {
+    std::lock_guard<std::mutex> lock(m_mtx);
+    // keep the order: a value that comes after this has to be sent after this
+    m_values.erase({idx, channel, paramIdx});
+    push({[this, idx, channel, paramIdx, isStarting](StreamingSocket* sock) {
+              Message<ParameterGesture> msg(&m_worker);
+              DATA(msg)->idx = idx;
+              DATA(msg)->channel = channel;
+              DATA(msg)->paramIdx = paramIdx;
+              DATA(msg)->gestureIsStarting = isStarting;
+              msg.send(sock);
+          },
+          {},
+          nullptr});
 }
 
 }  // namespace e47

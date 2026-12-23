@@ -9,7 +9,12 @@
 #define Worker_hpp
 
 #include <JuceHeader.h>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <map>
 #include <thread>
+#include <tuple>
 
 #include "AudioWorker.hpp"
 #include "Message.hpp"
@@ -25,12 +30,19 @@ class Worker : public Thread, public LogTag {
     static std::atomic_uint32_t count;
     static std::atomic_uint32_t runCount;
 
-    Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime = 0);
+    // kept: plugins of an earlier connection, sameSession: that connection was made by the same plugin instance
+    Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime = 0,
+           std::shared_ptr<ProcessorChain> kept = nullptr, bool sameSession = false);
 
     ~Worker() override;
     void run() override;
 
     void shutdown();
+
+    // The audio thread notices a closed connection even if a plugin blocks the rest of the process
+    bool isClientGone() const { return m_quit || m_disconnected || (nullptr != m_audio && !m_audio->isOkNoLock()); }
+    bool isQuitRequested() const { return m_quit; }  // the client does not want to come back
+    std::shared_ptr<ProcessorChain> getChain() const { return m_audio->getChain(); }
 
     void handleMessage(std::shared_ptr<Message<Quit>> msg);
     void handleMessage(std::shared_ptr<Message<AddPlugin>> msg);
@@ -62,7 +74,39 @@ class Worker : public Thread, public LogTag {
     std::shared_ptr<StreamingSocket> m_masterSocket;
     std::unique_ptr<StreamingSocket> m_cmdIn;
     std::unique_ptr<StreamingSocket> m_cmdOut;
-    std::mutex m_cmdOutMtx;
+
+    // Messages to the client that are not a reply: They come from threads of the plugins, that must never wait for the
+    // network. So they are queued and sent by a separate thread. If a parameter changes faster than the client reads,
+    // only the latest value is sent.
+    class Notifier : public Thread {
+      public:
+        Notifier(Worker& w) : Thread("Notifier"), m_worker(w) {}
+        ~Notifier() override { stop(); }
+
+        void run() override;
+        void stop();
+        void add(std::function<void(StreamingSocket*)> fn);
+        void addParamValue(int idx, int channel, int paramIdx, float val);
+        void addParamGesture(int idx, int channel, int paramIdx, bool isStarting);
+
+      private:
+        using ParamKey = std::tuple<int, int, int>;
+        struct Item {
+            std::function<void(StreamingSocket*)> fn;  // if not set, this is a parameter value
+            ParamKey key;
+            std::shared_ptr<float> value;
+        };
+        static constexpr size_t MAX_ITEMS = 50000;
+
+        void push(Item&& item);
+
+        Worker& m_worker;
+        std::deque<Item> m_items;
+        std::map<ParamKey, std::weak_ptr<float>> m_values;  // values that are waiting to be sent
+        std::mutex m_mtx;
+        std::condition_variable m_cv;
+    };
+    Notifier m_notifier{*this};
     HandshakeRequest m_cfg;
     std::shared_ptr<AudioWorker> m_audio;
     std::shared_ptr<ScreenWorker> m_screen;
@@ -70,6 +114,10 @@ class Worker : public Thread, public LogTag {
     MessageFactory m_msgFactory;
     bool m_noPluginListFilter = false;
     int m_sandboxModeRuntime = 0;
+    std::shared_ptr<ProcessorChain> m_kept;
+    bool m_sameSession = false;
+    std::atomic_bool m_quit{false};
+    std::atomic_bool m_disconnected{false};
 
     struct KeyWatcher : KeyListener {
         Worker* worker;

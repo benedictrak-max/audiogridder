@@ -8,6 +8,7 @@
 #include "ScreenRecorder.hpp"
 #include "Screen.h"
 #include "Metrics.hpp"
+#include "ThreadPriority.hpp"
 
 namespace e47 {
 
@@ -25,6 +26,13 @@ bool ScreenRecorder::m_downScale = false;
 
 int WEBP_QUALITY[3] = {4000, 8000, 16000};
 int MJPEG_QUALITY[3] = {9000000, 14000000, 20000000};
+
+// This is for operating a plugin remotely, a higher rate costs a lot of bandwidth and CPU time that audio needs
+#ifdef JUCE_MAC
+static constexpr int FRAMERATE = 30;
+#else
+static constexpr int FRAMERATE = 15;
+#endif
 
 void avLog(void* avcl, int level, const char* fmt, va_list vl) {
     if (level > AV_LOG_ERROR) {
@@ -251,6 +259,7 @@ void ScreenRecorder::resume(Rectangle<int> rect) {
 
     m_thread = std::make_unique<std::thread>([this, rect] {
         Thread::setCurrentThreadName("ScreenRecorder");
+        lowerCurrentThreadPriority();  // audio goes first
         traceScope();
         if (!rect.isEmpty()) {
             m_captureRect = rect * m_scale;
@@ -280,7 +289,7 @@ bool ScreenRecorder::prepareInput() {
     av_dict_set(&opts, "pixel_format", "yuyv422", 0);
 #else
     av_dict_set(&opts, "draw_mouse", "0", 0);
-    av_dict_set(&opts, "framerate", "30", 0);
+    av_dict_set(&opts, "framerate", String(FRAMERATE).getCharPointer(), 0);
     String vidSize;
     vidSize << m_captureRect.getWidth() << "x" << m_captureRect.getHeight();
     av_dict_set(&opts, "video_size", vidSize.getCharPointer(), 0);
@@ -426,7 +435,7 @@ bool ScreenRecorder::prepareOutput() {
 
     m_outputCodecCtx->pix_fmt = m_encMode == MJPEG ? AV_PIX_FMT_YUVJ420P : AV_PIX_FMT_YUV420P;
     m_outputCodecCtx->time_base.num = 1;
-    m_outputCodecCtx->time_base.den = 30;
+    m_outputCodecCtx->time_base.den = FRAMERATE;
     m_outputCodecCtx->width = m_scaledWith;
     m_outputCodecCtx->height = m_scaledHeight;
 

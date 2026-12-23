@@ -34,7 +34,7 @@ AudioWorker::~AudioWorker() {
     m_chain.reset();
 }
 
-void AudioWorker::init(std::unique_ptr<StreamingSocket> s, HandshakeRequest cfg) {
+void AudioWorker::init(std::unique_ptr<StreamingSocket> s, HandshakeRequest cfg, std::shared_ptr<ProcessorChain> kept) {
     traceScope();
     m_socket = std::move(s);
     m_sampleRate = cfg.sampleRate;
@@ -43,15 +43,25 @@ void AudioWorker::init(std::unique_ptr<StreamingSocket> s, HandshakeRequest cfg)
     m_channelsIn = cfg.channelsIn;
     m_channelsOut = cfg.channelsOut;
     m_channelsSC = cfg.channelsSC;
+    m_skipSilent = cfg.isFlag(HandshakeRequest::SKIP_SILENT);
     m_activeChannels = cfg.activeChannels;
     m_activeChannels.setWithInput(m_channelsIn > 0);
     m_activeChannels.setNumChannels(m_channelsIn + m_channelsSC, m_channelsOut);
     m_channelMapper.createServerMapping(m_activeChannels);
     m_channelMapper.print();
-    m_chain = std::make_shared<ProcessorChain>(
-        getLogTagSource(), ProcessorChain::createBussesProperties(m_channelsIn, m_channelsOut, m_channelsSC), cfg);
+    m_keepLoaded = cfg.isFlag(HandshakeRequest::KEEP_LOADED);
+    if (nullptr != kept) {
+        m_chain = std::move(kept);
+        m_chain->attach(cfg);
+        m_chain->setRateAndBufferSizeDetails(m_sampleRate, m_samplesPerBlock);
+    } else {
+        m_chain = std::make_shared<ProcessorChain>(
+            getLogTagSource(), ProcessorChain::createBussesProperties(m_channelsIn, m_channelsOut, m_channelsSC), cfg);
+    }
     if (m_doublePrecission && m_chain->supportsDoublePrecisionProcessing()) {
         m_chain->setProcessingPrecision(AudioProcessor::doublePrecision);
+    } else {
+        m_chain->setProcessingPrecision(AudioProcessor::singlePrecision);
     }
     m_chain->updateChannels(m_channelsIn, m_channelsOut, m_channelsSC);
 }
@@ -70,6 +80,7 @@ void AudioWorker::run() {
     MidiBuffer midi;
     AudioMessage msg(getLogTagSource());
     AudioPlayHead::PositionInfo posInfo;
+    msg.setSkipSilent(m_skipSilent);
     auto duration = TimeStatistic::getDuration("audio");
     auto bytesIn = Metrics::getStatistic<Meter>("NetBytesIn");
     auto bytesOut = Metrics::getStatistic<Meter>("NetBytesOut");
@@ -155,7 +166,11 @@ void AudioWorker::run() {
     m_chain->setPlayHead(nullptr);
 
     duration.clear();
-    clear();
+    if (m_keepLoaded) {
+        m_chain->park();
+    } else {
+        clear();
+    }
 
     if (m_error.isNotEmpty()) {
         logln("audio processor error: " << m_error);
@@ -203,9 +218,9 @@ void AudioWorker::clear() {
 }
 
 bool AudioWorker::addPlugin(const String& id, const String& settings, const String& layout, uint64 monoChannels,
-                            String& err) {
+                            String& err, bool keepState) {
     traceScope();
-    return m_chain->addPluginProcessor(id, settings, layout, monoChannels, err);
+    return m_chain->addPluginProcessor(id, settings, layout, monoChannels, err, keepState);
 }
 
 void AudioWorker::delPlugin(int idx) {

@@ -73,8 +73,13 @@ void SandboxMaster::handleMessage(const SandboxMessage& msg) {
     if (msg.type == SandboxMessage::SANDBOX_PORT) {
         int port = msg.data["port"].get<int>();
         logln("received port " << port << " from sandbox " << id);
-        if (onPortReceived) {
-            onPortReceived(port);
+        std::function<void(int)> fn;
+        {
+            std::lock_guard<std::mutex> lock(m_portMtx);
+            std::swap(fn, m_onPortReceived);
+        }
+        if (fn) {
+            fn(port);
         }
     } else {
         m_server.handleMessageFromSandbox(*this, msg);

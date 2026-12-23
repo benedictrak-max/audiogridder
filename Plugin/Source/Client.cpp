@@ -143,6 +143,7 @@ void Client::run() {
         m_processor->autoRetry();
 
         if (isReadyLockFree()) {
+            m_lastReadyTime = Time::getMillisecondCounter();
             TimeStatistic::Timeout timeout(1000);
             while (isReadyLockFree() && timeout.getMillisecondsLeft() > 0 && !threadShouldExit()) {
                 MessageHelper::Error err;
@@ -370,6 +371,12 @@ void Client::init() {
                                 0,
                                 m_processor->getActiveChannels().toInt(),
                                 0};
+        if (m_processor->useKeepLoaded()) {
+            cfg.setFlag(HandshakeRequest::KEEP_LOADED);
+            cfg.clientId = m_processor->getPermanentId();
+            cfg.session = m_processor->getSession();
+        }
+        cfg.setFlag(HandshakeRequest::SKIP_SILENT);
         if (m_processor->getNoSrvPluginListFilter()) {
             cfg.setFlag(HandshakeRequest::NO_PLUGINLIST_FILTER);
         }
@@ -389,6 +396,7 @@ void Client::init() {
         m_cmdOut->close();
 
         m_srvLocalMode = resp.isFlag(HandshakeResponse::LOCAL_MODE);
+        m_skipSilent = resp.isFlag(HandshakeResponse::SKIP_SILENT);
         logln("server local mode is " << (int)m_srvLocalMode);
 
         File workerSocketPath;
@@ -438,10 +446,10 @@ void Client::init() {
             std::lock_guard<std::mutex> audiolck(m_audioMtx);
             if (m_doublePrecission) {
                 m_audioStreamerD = std::make_shared<AudioStreamer<double>>(this, audioSock);
-                m_audioStreamerD->startRealtimeThread(opts);
+                m_audioStreamerD->start(opts);
             } else {
                 m_audioStreamerF = std::make_shared<AudioStreamer<float>>(this, audioSock);
-                m_audioStreamerF->startRealtimeThread(opts);
+                m_audioStreamerF->start(opts);
             }
         } else {
             return;
@@ -553,9 +561,17 @@ void Client::quit() {
     msg.send(m_cmdOut.get());
 }
 
+void Client::unloadFromServer() {
+    traceScope();
+    if (isReadyLockFree()) {
+        LockByID lock(*this, QUIT);
+        quit();
+    }
+}
+
 bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& params, bool& hasEditor,
                        bool& scDisabled, const String& settings, const String& layout, uint64 monoChannels,
-                       String& err) {
+                       String& err, bool keepState) {
     traceScope();
 
     if (!isReadyLockFree()) {
@@ -569,7 +585,8 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
     PLD(msg).setJson({{"id", id.toStdString()},
                       {"settings", settings.toStdString()},
                       {"layout", layout.toStdString()},
-                      {"monoChannels", monoChannels}});
+                      {"monoChannels", monoChannels},
+                      {"keepState", keepState}});
 
     LockByID lock(*this, ADDPLUGIN);
 

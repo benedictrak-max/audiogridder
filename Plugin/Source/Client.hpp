@@ -155,6 +155,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     void setServer(const ServerInfo& srv);
     ServerInfo getServer();
     bool isServerLocalMode() const { return m_srvLocalMode; }
+    bool isSkipSilent() const { return m_skipSilent; }
     int getChannelsIn() const { return m_channelsIn; }
     int getChannelsOut() const { return m_channelsOut; }
     int getChannelsSC() const { return m_channelsSC; }
@@ -181,6 +182,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     void init(int channelsIn, int channelsOut, int channelsSC, double rate, int samplesPerBlock, bool doublePrecission);
 
     void reconnect() { m_needsReconnect = true; }
+    uint32 getLastReadyTime() const { return m_lastReadyTime; }
+    void unloadFromServer();  // Tell the server not to keep our plugins
     void close();
 
     template <typename T>
@@ -200,7 +203,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     void setOnCloseCallback(OnCloseCallback fn);
 
     bool addPlugin(String id, StringArray& presets, ParameterByChannelList& params, bool& hasEditor, bool& scDisabled,
-                   const String& settings, const String& layout, uint64 monoChannels, String& err);
+                   const String& settings, const String& layout, uint64 monoChannels, String& err,
+                   bool keepState = false);
     void delPlugin(int idx);
     void editPlugin(int idx, int channel, int x, int y);
     void hidePlugin();
@@ -266,6 +270,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     ServerInfo m_srvInfo;
     float m_srvLoad = 0.0f;
     bool m_srvLocalMode = false;
+    std::atomic_bool m_skipSilent{false};  // the server does not send silent channels
     int m_srvLoadLastUpdated = 0;
     bool m_needsReconnect = false;
     double m_sampleRate = 0;
@@ -280,12 +285,14 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
 
     std::atomic_bool m_ready{false};
     std::atomic_bool m_error{false};
+    std::atomic<uint32> m_lastReadyTime{0};
 
     enum LockID {
         NOLOCK = 0,
         SETPLUGINSCREENUPDATECALLBACK,
         SETONCONNECTCALLBACK,
         SETONCLOSECALLBACK,
+        QUIT,
         INIT1,
         INIT2,
         CLOSE,

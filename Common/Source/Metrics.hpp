@@ -163,6 +163,12 @@ class TimeStatistic : public BasicStatistic, public LogTag {
             m_finished = false;
         }
 
+        // Measure from a point in the past
+        void setStart(int64 ticks) {
+            m_start = ticks;
+            m_finished = false;
+        }
+
         void clear() { m_finished = true; }
 
         double getMillisecondsPassed() const {

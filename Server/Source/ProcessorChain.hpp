@@ -76,7 +76,15 @@ class ProcessorChain : public AudioProcessor, public LogTagDelegate {
 
     bool initPluginInstance(Processor* proc, const String& layout, String& err);
     bool addPluginProcessor(const String& id, const String& settings, const String& layout, uint64 monoChannels,
-                            String& err);
+                            String& err, bool keepState = false);
+
+    // The client is gone but the plugins stay in memory: stop all notes and let go of everything that belongs to the
+    // connection.
+    void park();
+    // A client is back: put the loaded plugins aside, addPluginProcessor will pick them up from there.
+    void attach(const HandshakeRequest& cfg);
+    // Unload plugins that the new client did not ask for
+    void unloadUnused();
     void addProcessor(std::shared_ptr<Processor> processor);
     size_t getSize() const { return m_processors.size(); }
     std::shared_ptr<Processor> getProcessor(int index);
@@ -92,6 +100,11 @@ class ProcessorChain : public AudioProcessor, public LogTagDelegate {
     std::vector<std::shared_ptr<Processor>> m_processors;
     std::mutex m_processorsMtx;
 
+    std::vector<std::shared_ptr<Processor>> m_kept;  // protected by m_processorsMtx
+    bool m_keptNeedInit = false;
+
+    std::shared_ptr<Processor> takeKept(const String& id, const String& layout);
+
     std::atomic_bool m_supportsDoublePrecision{true};
     std::atomic<double> m_tailSecs{0.0};
 
@@ -105,7 +118,7 @@ class ProcessorChain : public AudioProcessor, public LogTagDelegate {
     void processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMessages);
 
     template <typename T>
-    void preProcessBlocks(Processor* proc);
+    void preProcessBlocks(Processor* proc, const MidiBuffer& firstMidi = {});
 
     bool setProcessorBusesLayout(Processor* proc, const String& targetOutputLayout);
 

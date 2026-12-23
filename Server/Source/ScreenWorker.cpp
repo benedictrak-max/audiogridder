@@ -87,6 +87,8 @@ void ScreenWorker::runNative() {
     JPEGImageFormat jpg;
     bool diffDetect = getApp()->getServer()->getScreenDiffDetection();
     uint32_t captureCount = 0;
+    int blankCount = 0, resetCount = 0;
+    Processor* resetProc = nullptr;
     while (!threadShouldExit() && isOk()) {
         std::unique_lock<std::mutex> lock(m_currentImageLock);
         m_currentImageCv.wait(lock, [this] { return m_updated; });
@@ -116,7 +118,21 @@ void ScreenWorker::runNative() {
                 brightness = ImageDiff::getBrightness(*imgToSend);
             }
 
-            if (brightness >= mostlyWhite || brightness <= mostlyBlack) {
+            // Many plugins are dark or show an empty window while they are loading, so reset only if this stays the same
+            // for some seconds (one check per second), and give up if it does not help.
+            bool isBlank = false;
+            if (needsBrightnessCheckOrRefresh) {
+                isBlank = brightness >= mostlyWhite || brightness <= mostlyBlack;
+                blankCount = isBlank ? blankCount + 1 : 0;
+            }
+            if (resetProc != m_currentProc) {
+                resetProc = m_currentProc;
+                resetCount = 0;
+            }
+
+            if (isBlank && blankCount >= 5 && resetCount < 2) {
+                blankCount = 0;
+                resetCount++;
                 logln("resetting editor window");
                 runOnMsgThreadAsync([this] {
                     traceScope();

@@ -13,10 +13,12 @@
 #include "Metrics.hpp"
 
 #ifdef JUCE_WINDOWS
+#include <winsock2.h>
 #include <windows.h>
 #else
 #include <sys/socket.h>
 #include <fcntl.h>
+#include <poll.h>
 #endif
 
 namespace e47 {
@@ -119,6 +121,87 @@ bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds
         MessageHelper::seterr(e, MessageHelper::E_TIMEOUT);
         traceln("failed: E_TIMEOUT");
         return false;
+    }
+}
+
+bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::function<bool()> abortFn,
+                      MessageHelper::Error* e, Meter* metric) {
+    setLogTagStatic("send");
+    traceScope();
+    int offset = 0;
+    int maxTries = 10;
+    while (offset < size) {
+        if (nullptr == socket || !socket->isConnected() || (nullptr != abortFn && abortFn())) {
+            MessageHelper::seterr(e, MessageHelper::E_STATE);
+            return false;
+        }
+        auto handle = socket->getRawSocketHandle();
+#ifdef JUCE_WINDOWS
+        fd_set wset;
+        FD_ZERO(&wset);
+        FD_SET((SOCKET)handle, &wset);
+        struct timeval tv = {0, 100000};
+        int ret = select((int)handle + 1, nullptr, &wset, nullptr, &tv);
+#else
+        pollfd pfd = {handle, POLLOUT, 0};
+        int ret = poll(&pfd, 1, 100);
+        if (ret < 0 && errno == EINTR) {
+            continue;
+        }
+#endif
+        if (ret < 0) {
+            MessageHelper::seterr(e, MessageHelper::E_SYSCALL);
+            return false;
+        }
+        if (ret == 0) {
+            if (--maxTries == 0) {
+                MessageHelper::seterr(e, MessageHelper::E_TIMEOUT);
+                return false;
+            }
+            continue;
+        }
+#if defined(MSG_NOSIGNAL)
+        const int flags = MSG_NOSIGNAL;
+#else
+        const int flags = 0;
+#endif
+#ifdef JUCE_WINDOWS
+        auto len = (int)::send((SOCKET)handle, data + offset, size - offset, flags);
+#else
+        auto len = (int)::send(handle, data + offset, (size_t)(size - offset), flags);
+#endif
+        if (len < 0) {
+#ifdef JUCE_WINDOWS
+            bool isError = WSAGetLastError() != WSAEWOULDBLOCK;
+#else
+            bool isError = errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+#endif
+            if (isError) {
+                MessageHelper::seterr(e, MessageHelper::E_SYSCALL);
+                return false;
+            }
+        } else {
+            offset += len;
+            maxTries = 10;
+        }
+    }
+    if (nullptr != metric) {
+        metric->increment((uint32)size);
+    }
+    return true;
+}
+
+void setupAudioSocket(StreamingSocket* socket) {
+    if (nullptr != socket && socket->isConnected()) {
+        auto handle = socket->getRawSocketHandle();
+        // JUCE limits the buffers to 64k, which is less than a single block with 32 channels
+        int size = 512 * 1024;
+        setsockopt(handle, SOL_SOCKET, SO_RCVBUF, (const char*)&size, sizeof(size));
+        setsockopt(handle, SOL_SOCKET, SO_SNDBUF, (const char*)&size, sizeof(size));
+#if defined(SO_NOSIGPIPE)
+        int on = 1;
+        setsockopt(handle, SOL_SOCKET, SO_NOSIGPIPE, (const char*)&on, sizeof(on));
+#endif
     }
 }
 

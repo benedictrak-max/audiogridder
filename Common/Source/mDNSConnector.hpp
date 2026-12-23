@@ -35,6 +35,8 @@ class mDNSConnector : public LogTagDelegate {
 
     void close();
 
+    int getNumSockets() const { return m_sockets.size(); }
+
     static String getHostName();
     static String ipv4ToString(const struct sockaddr_in* addr, size_t addrlen, bool noPort = false);
     static String ipv6ToString(const struct sockaddr_in6* addr, size_t addrlen, bool noPort = false);

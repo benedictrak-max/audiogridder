@@ -25,6 +25,15 @@ static const String PLUGIN_TRAY_SOCK = "plugin-tray.sock";
 static const String SERVER_SOCK = "server-{id}.sock";
 static const String WORKER_SOCK = "worker-{id}-{n}.sock";
 
+static constexpr uint32 KEEP_LOADED_CLIENT_TIMEOUT = 60000;
+static constexpr int KEEP_LOADED_MINUTES = 120;
+
+// How long (ms) the message thread of a sandbox might be blocked by a plugin before the process gets terminated
+static constexpr int64 HANG_TIMEOUT_ATTACH = 10000;     // ...if the client wants to reconnect
+static constexpr int64 HANG_TIMEOUT_NO_CLIENT = 20000;  // ...if the client is gone
+static constexpr int64 HANG_TIMEOUT_EXIT = 20000;       // ...if the process should exit
+static constexpr int64 HANG_TIMEOUT_MAX = 600000;       // ...in any case
+
 static constexpr int SCAN_WORKERS = 8;
 static constexpr int SCAN_ID_START = 1000;
 

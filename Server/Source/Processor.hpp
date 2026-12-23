@@ -152,6 +152,12 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     double getTailLengthSeconds();
     void getStateInformation(String& settings);
     void setStateInformation(const String& settings);
+
+    // Remember the state right after loading settings, to be able to tell later if anything has been changed since
+    void rememberLoadedState(const String& settings);
+    // Apply settings to a plugin that was kept in memory, unless it is in that exact state already
+    void restoreState(const String& settings);
+    void closeEditorWindows();
     bool checkBusesLayoutSupported(const AudioProcessor::BusesLayout& layout);
     bool setBusesLayout(const AudioProcessor::BusesLayout& layout);
     AudioProcessor::BusesLayout getBusesLayout();
@@ -210,6 +216,7 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     bool m_prepared = false;
     String m_name;
     String m_layout;
+    String m_loadedSettings, m_loadedState;
     ChannelSet m_monoChannels;
     std::mutex m_monoChannelsMtx;
     int m_channels = 1;

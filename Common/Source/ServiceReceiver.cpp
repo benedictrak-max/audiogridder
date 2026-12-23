@@ -53,6 +53,12 @@ void ServiceReceiver::run() {
     while (!threadShouldExit()) {
         m_currentResult.clear();
 
+        if (connector.getNumSockets() == 0) {
+            // all network interfaces went away (cable unplugged, sleep, ...), look for new ones
+            connector.close();
+            connector.openClientSockets(32, 0);
+        }
+
         connector.sendQuery(Defaults::MDNS_SERVICE_NAME);
 
         // read/store result

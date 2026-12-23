@@ -18,6 +18,7 @@
 #else
 #include <netdb.h>
 #include <ifaddrs.h>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -249,6 +250,7 @@ void mDNSConnector::sendQuery(const String& service) {
                 logln("failed to send query: errno=" << e);
             }
 #endif
+            mdns_socket_close(sock);
             m_sockets.remove(i);
             logln("remaining sockets: " << m_sockets.size());
         } else {
@@ -259,32 +261,64 @@ void mDNSConnector::sendQuery(const String& service) {
 
 void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback, void* userData) {
     traceScope();
-    int nfds = 0;
+
+    // The callers are looping, so never return immediately without having read something
+    static constexpr int WAIT_MS = 100;
+
+    Array<int> ready;
+    bool failed = m_sockets.isEmpty();
+
+#ifdef JUCE_WINDOWS
     fd_set readfs;
     FD_ZERO(&readfs);
     for (int sock : m_sockets) {
-        if (sock >= nfds) {
-            nfds = sock + 1;
+        FD_SET((SOCKET)sock, &readfs);
+    }
+    if (!failed) {
+        struct timeval tv = {0, WAIT_MS * 1000};
+        failed = select(0, &readfs, nullptr, nullptr, &tv) < 0;
+    }
+    if (!failed) {
+        for (int sock : m_sockets) {
+            if (FD_ISSET((SOCKET)sock, &readfs)) {
+                ready.add(sock);
+            }
         }
-        FD_SET(sock, &readfs);
+    }
+#else
+    // Don't use select() here: It can't handle file descriptors above FD_SETSIZE (1024), and DAWs have a lot of open
+    // files. On macOS it fails immediately in this case, which ends in a busy loop.
+    std::vector<pollfd> fds;
+    for (int sock : m_sockets) {
+        fds.push_back({sock, POLLIN, 0});
+    }
+    if (!failed) {
+        failed = poll(fds.data(), (nfds_t)fds.size(), WAIT_MS) < 0;
+    }
+    if (!failed) {
+        for (auto& fd : fds) {
+            if ((fd.revents & POLLIN) != 0) {
+                ready.add(fd.fd);
+            } else if (fd.revents != 0) {
+                failed = true;
+            }
+        }
+    }
+#endif
+
+    for (int sock : ready) {
+        switch (type) {
+            case SERVICE:
+                mdns_socket_listen(sock, m_buffer, m_bufferSize, callback, userData);
+                break;
+            case QUERY:
+                mdns_query_recv(sock, m_buffer, m_bufferSize, callback, userData, 0);
+                break;
+        }
     }
 
-    struct timeval tv = {0, 100000};
-    int ret = select(nfds, &readfs, nullptr, nullptr, &tv);
-    if (ret > 0) {
-        for (int sock : m_sockets) {
-            if (FD_ISSET(sock, &readfs)) {
-                switch (type) {
-                    case SERVICE:
-                        mdns_socket_listen(sock, m_buffer, m_bufferSize, callback, userData);
-                        break;
-                    case QUERY:
-                        mdns_query_recv(sock, m_buffer, m_bufferSize, callback, userData, 0);
-                        break;
-                }
-            }
-            FD_SET(sock, &readfs);
-        }
+    if (failed && ready.isEmpty()) {
+        Thread::sleep(WAIT_MS);
     }
 }
 
@@ -293,6 +327,7 @@ void mDNSConnector::close() {
     for (int sock : m_sockets) {
         mdns_socket_close(sock);
     }
+    m_sockets.clear();
 }
 
 String mDNSConnector::getHostName() {

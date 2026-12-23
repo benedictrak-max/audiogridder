@@ -82,6 +82,7 @@ else()
   find_package(Boost 1.73.0 REQUIRED)
 endif()
 
+include(PatchJUCE)
 add_subdirectory(JUCE)
 
 if(AG_SDKS_ROOT)

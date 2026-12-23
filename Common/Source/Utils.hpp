@@ -777,6 +777,15 @@ class SafeHashMap {
         return m_elements.size();
     }
 
+    std::vector<V> getValues() const {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        std::vector<V> ret;
+        for (auto& pair : m_elements) {
+            ret.push_back(pair.second);
+        }
+        return ret;
+    }
+
     auto begin() noexcept { return m_elements.begin(); }
     const auto begin() const noexcept { return m_elements.begin(); }
     auto end() noexcept { return m_elements.end(); }

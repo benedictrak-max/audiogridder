@@ -243,8 +243,34 @@ bool ProcessorChain::initPluginInstance(Processor* proc, const String& layout, S
 }
 
 bool ProcessorChain::addPluginProcessor(const String& id, const String& settings, const String& layout,
-                                        uint64 monoChannels, String& err) {
+                                        uint64 monoChannels, String& err, bool keepState) {
     traceScope();
+
+    // Without settings the client wants a new plugin instance, not what we have in memory
+    if (keepState || settings.isNotEmpty()) {
+        if (auto kept = takeKept(id, layout)) {
+            bool ok = true;
+            if (m_keptNeedInit) {
+                logln("audio configuration changed, reinitializing '" << kept->getName() << "'");
+                kept->releaseResources();
+                ok = initPluginInstance(kept.get(), layout, err);
+            }
+            if (ok) {
+                kept->suspendProcessing(false);  // the client enables bypass again if needed
+                kept->setPlayHead(getPlayHead());
+                if (keepState) {
+                    logln("'" << kept->getName() << "' is still loaded, same client is back");
+                } else {
+                    kept->restoreState(settings);
+                }
+                addProcessor(std::move(kept));
+                return true;
+            }
+            logln("can't reuse '" << kept->getName() << "': " << err << ", loading it again");
+            kept->unload();
+            err.clear();
+        }
+    }
 
     bool success = false;
 
@@ -258,9 +284,90 @@ bool ProcessorChain::addPluginProcessor(const String& id, const String& settings
 
     logln("loading a plugin instance of '" << name << "' " << (success ? "succeeded" : "failed: " + err));
 
+    if (success && m_cfg.isFlag(HandshakeRequest::KEEP_LOADED)) {
+        proc->rememberLoadedState(settings);
+    }
+
     addProcessor(std::move(proc));
 
     return success;
+}
+
+std::shared_ptr<Processor> ProcessorChain::takeKept(const String& id, const String& layout) {
+    traceScope();
+    std::lock_guard<std::mutex> lock(m_processorsMtx);
+    for (auto it = m_kept.begin(); it != m_kept.end(); it++) {
+        if ((*it)->isLoaded() && (*it)->getPluginId() == id && (*it)->getLayout() == layout && layout != "Multi-Mono") {
+            auto proc = *it;
+            m_kept.erase(it);
+            return proc;
+        }
+    }
+    return nullptr;
+}
+
+void ProcessorChain::park() {
+    traceScope();
+    MidiBuffer notesOff;
+    for (int ch = 1; ch <= 16; ch++) {
+        notesOff.addEvent(MidiMessage::controllerEvent(ch, 64, 0), 0);
+        notesOff.addEvent(MidiMessage::allNotesOff(ch), 0);
+        for (int note = 0; note < 128; note++) {
+            notesOff.addEvent(MidiMessage::noteOff(ch, note), 0);
+        }
+    }
+
+    AudioPlayHead::PositionInfo posInfo;
+    posInfo.setTimeInSamples(makeOptional((int64)0));
+    posInfo.setTimeInSeconds(makeOptional(0.0));
+    posInfo.setBpm(makeOptional(120.0));
+    PlayHead pHead(&posInfo);
+    setPlayHead(&pHead);
+
+    unloadUnused();
+
+    {
+        std::lock_guard<std::mutex> lock(m_processorsMtx);
+        for (auto& proc : m_processors) {
+            if (proc->isLoaded()) {
+                proc->closeEditorWindows();
+                if (!proc->isSuspended()) {
+                    if (isUsingDoublePrecision() && proc->supportsDoublePrecisionProcessing()) {
+                        preProcessBlocks<double>(proc.get(), notesOff);
+                    } else {
+                        preProcessBlocks<float>(proc.get(), notesOff);
+                    }
+                }
+            }
+        }
+    }
+
+    setPlayHead(nullptr);
+}
+
+void ProcessorChain::attach(const HandshakeRequest& cfg) {
+    traceScope();
+    std::lock_guard<std::mutex> lock(m_processorsMtx);
+    m_keptNeedInit = cfg.sampleRate != m_cfg.sampleRate || cfg.samplesPerBlock != m_cfg.samplesPerBlock ||
+                     cfg.doublePrecission != m_cfg.doublePrecission || cfg.channelsIn != m_cfg.channelsIn ||
+                     cfg.channelsOut != m_cfg.channelsOut || cfg.channelsSC != m_cfg.channelsSC;
+    m_cfg = cfg;
+    m_kept = std::move(m_processors);
+    m_processors.clear();
+    updateNoLock();
+}
+
+void ProcessorChain::unloadUnused() {
+    traceScope();
+    std::vector<std::shared_ptr<Processor>> unused;
+    {
+        std::lock_guard<std::mutex> lock(m_processorsMtx);
+        unused.swap(m_kept);
+    }
+    for (auto& proc : unused) {
+        logln("unloading '" << proc->getName() << "', no longer needed");
+        proc->unload();
+    }
 }
 
 void ProcessorChain::addProcessor(std::shared_ptr<Processor> processor) {
@@ -355,6 +462,7 @@ float ProcessorChain::getParameterValue(int idx, int channel, int paramIdx) {
 
 void ProcessorChain::clear() {
     traceScope();
+    unloadUnused();
     releaseResources();
     std::lock_guard<std::mutex> lock(m_processorsMtx);
     for (auto& proc : m_processors) {
@@ -414,9 +522,9 @@ void ProcessorChain::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& mi
 }
 
 template <typename T>
-void ProcessorChain::preProcessBlocks(Processor* proc) {
+void ProcessorChain::preProcessBlocks(Processor* proc, const MidiBuffer& firstMidi) {
     traceScope();
-    MidiBuffer midi;
+    MidiBuffer midi(firstMidi);
     int channels = jmax(getTotalNumInputChannels(), getTotalNumOutputChannels()) + m_extraChannels;
     AudioBuffer<T> buf(channels, getBlockSize());
     buf.clear();
@@ -424,6 +532,7 @@ void ProcessorChain::preProcessBlocks(Processor* proc) {
     int latencyUnused = 0;
     do {
         proc->processBlock(buf, midi, latencyUnused);
+        midi.clear();
         samplesProcessed += getBlockSize();
     } while (samplesProcessed < 16384);
 }

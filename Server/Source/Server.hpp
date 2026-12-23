@@ -111,6 +111,10 @@ class Server : public Thread, public LogTag {
     void handleDisconnectedFromMaster();
     void handleConnectedToMaster();
 
+    // Instruments that stay in memory without a client
+    int getNumParked() const;
+    void unloadParked() { m_unloadParked = true; }
+
     int getNumSandboxes() { return (int)m_sandboxes.size(); }
     int getNumLoadedBySandboxes() {
         int sum = 0;
@@ -186,6 +190,17 @@ class Server : public Thread, public LogTag {
     std::atomic_bool m_sandboxReady{false};
     std::atomic_bool m_sandboxConnectedToMaster{false};
     HandshakeRequest m_sandboxConfig;
+    std::mutex m_sandboxConfigMtx;
+    std::atomic_bool m_sandboxAttach{false};
+
+    int m_keepLoadedMinutes = Defaults::KEEP_LOADED_MINUTES;  // 0 = off, -1 = forever
+    int m_keepLoadedMinFreeMB = 0;                            // 0 = 15% of the memory
+    std::atomic_bool m_unloadParked{false};
+    int64 m_lastParkedCheck = 0, m_lastParkedUnload = 0;
+
+    bool reattachSandbox(const HandshakeRequest& cfg, bool isLocal, std::shared_ptr<StreamingSocket> clnt);
+    void checkParked();
+    void sendPortToClient(const String& sandboxId, std::shared_ptr<StreamingSocket> clnt, int port);
     String m_sandboxHasScreen;
 
     struct SandboxDeleter : Thread {

@@ -27,7 +27,106 @@
 
 #include <regex>
 
+#ifdef JUCE_WINDOWS
+#include <windows.h>
+#endif
+
 namespace e47 {
+
+// Watches the message thread of a sandbox process. A plugin that hangs blocks this thread, and with it everything that
+// could end the process in a regular way. So if nobody can use the plugin anymore, end the process the hard way.
+namespace HangGuard {
+static std::atomic<int64> lastAlive{0};     // the message thread was responsive at this time
+static std::atomic<int64> exitSince{0};     // the process is shutting down since
+static std::atomic_bool attachWaiting{false};  // a client is waiting to get its plugins back
+static std::mutex workerMtx;
+static std::weak_ptr<Worker> worker;
+static bool hadWorker = false;
+
+static void setWorker(std::shared_ptr<Worker> w) {
+    std::lock_guard<std::mutex> lock(workerMtx);
+    worker = w;
+    hadWorker = true;
+}
+
+static bool isClientGone() {
+    std::lock_guard<std::mutex> lock(workerMtx);
+    auto w = worker.lock();
+    return hadWorker && (nullptr == w || w->isClientGone());
+}
+
+static void exitRequested() {
+    int64 expected = 0;
+    exitSince.compare_exchange_strong(expected, Time::currentTimeMillis());
+}
+
+static void die(const String& reason) {
+    setLogTagStatic("hangguard");
+    logln("error: a plugin hangs (" << reason << "), terminating this process");
+    Thread::sleep(200);  // let the logger finish
+#if JUCE_WINDOWS
+    TerminateProcess(GetCurrentProcess(), 1);
+#else
+    ::kill(::getpid(), SIGKILL);
+#endif
+}
+
+static void start() {
+    lastAlive = Time::currentTimeMillis();
+    std::thread([] {
+        Thread::setCurrentThreadName("HangGuard");
+        auto pending = std::make_shared<std::atomic_bool>(false);
+        auto lastLoop = Time::currentTimeMillis();
+        while (true) {
+            Thread::sleep(500);
+            auto now = Time::currentTimeMillis();
+            if (now - lastLoop > 5000) {
+                // the computer was sleeping
+                lastAlive = now;
+            }
+            lastLoop = now;
+            if (exitSince > 0) {
+                if (now - exitSince > Defaults::HANG_TIMEOUT_EXIT) {
+                    die("does not shut down");
+                }
+                continue;
+            }
+            if (!pending->exchange(true)) {
+                MessageManager::callAsync([pending] {
+                    lastAlive = Time::currentTimeMillis();
+                    *pending = false;
+                });
+            }
+            auto stuck = now - lastAlive;
+            if (attachWaiting && stuck > Defaults::HANG_TIMEOUT_ATTACH) {
+                die("its client wants to reconnect");
+            } else if (stuck > Defaults::HANG_TIMEOUT_NO_CLIENT && isClientGone()) {
+                die("its client is gone");
+            } else if (stuck > Defaults::HANG_TIMEOUT_MAX) {
+                die("not responding for " + String(stuck / 1000) + "s");
+            }
+        }
+    }).detach();
+}
+}  // namespace HangGuard
+
+// Physical memory that is available without swapping, -1 if unknown
+static int64 getFreeMemoryMB() {
+#if JUCE_WINDOWS
+    MEMORYSTATUSEX status;
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        return (int64)(status.ullAvailPhys / (1024 * 1024));
+    }
+#elif JUCE_LINUX
+    for (auto& line : StringArray::fromLines(File("/proc/meminfo").loadFileAsString())) {
+        if (line.startsWith("MemAvailable:")) {
+            return line.fromFirstOccurrenceOf(":", false, false).trim().getLargeIntValue() / 1024;
+        }
+    }
+#endif
+    return -1;
+}
 
 struct ScanPipeHdr {
     enum Type : uint8 { LOAD_START, LOAD_FINISHED, SHELL };
@@ -155,6 +254,8 @@ void Server::loadConfig() {
                                  : m_sandboxMode == SANDBOX_PLUGIN ? "plugin isolation"
                                                                    : "disabled"));
     m_sandboxLogAutoclean = jsonGetValue(cfg, "SandboxLogAutoclean", m_sandboxLogAutoclean);
+    m_keepLoadedMinutes = jsonGetValue(cfg, "KeepLoadedMinutes", m_keepLoadedMinutes);
+    m_keepLoadedMinFreeMB = jsonGetValue(cfg, "KeepLoadedMinFreeMB", m_keepLoadedMinFreeMB);
     m_pluginExclude.clear();
     if (jsonHasValue(cfg, "ExcludePlugins")) {
         for (auto& s : cfg["ExcludePlugins"]) {
@@ -211,6 +312,8 @@ void Server::saveConfig() {
     j["CrashReporting"] = m_crashReporting;
     j["SandboxMode"] = m_sandboxMode;
     j["SandboxLogAutoclean"] = m_sandboxLogAutoclean;
+    j["KeepLoadedMinutes"] = m_keepLoadedMinutes;
+    j["KeepLoadedMinFreeMB"] = m_keepLoadedMinFreeMB;
     j["ProcessingTraceTresholdMs"] = m_processingTraceTresholdMs;
 
     File cfg(Defaults::getConfigFileName(Defaults::ConfigServer, {{"id", String(getId())}}));
@@ -708,7 +811,7 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
         logln("warning: can't open pipe " << pipeName);
     }
     bool blacklist = false;
-    if (proc.start(args)) {
+    if (proc.start(args, 0)) {
         const int secondsPerPlugin = 30;
         std::atomic_int secondsLeft{secondsPerPlugin};
 
@@ -1166,6 +1269,7 @@ void Server::runServer() {
     if (m_masterSocket.createListener6(m_port + getId(), m_host)) {
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
         while (!threadShouldExit()) {
+            checkParked();
             StreamingSocket* clnt = nullptr;
             bool isLocal = false;
             if (m_masterSocketLocal.isConnected()) {
@@ -1237,6 +1341,16 @@ void Server::runServer() {
                 }
 
                 if (m_sandboxMode == SANDBOX_CHAIN) {
+                    // closes the connection as soon as nobody needs it anymore
+                    std::shared_ptr<StreamingSocket> clntPtr(clnt);
+                    bool keepLoaded = cfg.isFlag(HandshakeRequest::KEEP_LOADED) && m_keepLoadedMinutes != 0;
+                    if (keepLoaded) {
+                        if (reattachSandbox(cfg, isLocal, clntPtr)) {
+                            continue;
+                        }
+                    } else {
+                        cfg.flags &= (uint8)~HandshakeRequest::KEEP_LOADED;
+                    }
                     // Spawn a sandbox child process for a new client and tell the client the port to connect to
                     int num = 0;
                     String id = String::toHexString(cfg.clientId) + "-" + String(num);
@@ -1245,23 +1359,19 @@ void Server::runServer() {
                         id = String::toHexString(cfg.clientId) + "-" + String(num);
                     }
                     auto sandbox = std::make_shared<SandboxMaster>(*this, id);
+                    sandbox->clientId = cfg.clientId;
+                    sandbox->session = cfg.session;
+                    sandbox->keepLoaded = keepLoaded;
+                    sandbox->isLocal = isLocal;
                     logln("creating sandbox " << id);
+                    sandbox->setOnPortReceived(
+                        [this, id, clntPtr](int sandboxPort) { sendPortToClient(id, clntPtr, sandboxPort); });
+                    // No stdout/stderr pipe (last argument): nobody reads it, so a plugin that prints to stdout would block
+                    // forever as soon as the pipe is full
                     if (sandbox->launchWorkerProcess(
                             File::getSpecialLocation(File::currentExecutableFile), Defaults::SANDBOX_CMD_PREFIX,
-                            {"-id", String(getId()), "-islocal", String((int)isLocal), "-clientid", id}, 3000, 30000)) {
-                        sandbox->onPortReceived = [this, id, clnt](int sandboxPort) {
-                            traceScope();
-                            if (!sendHandshakeResponse(clnt, true, sandboxPort)) {
-                                logln("failed to send handshake response for sandbox " << id);
-                                std::shared_ptr<SandboxMaster> deleter;
-                                if (m_sandboxes.getAndRemove(id, deleter)) {
-                                    deleter->terminate();
-                                    m_sandboxDeleter->add(std::move(deleter));
-                                }
-                            }
-                            clnt->close();
-                            delete clnt;
-                        };
+                            {"-id", String(getId()), "-islocal", String((int)isLocal), "-clientid", id}, 3000, 30000,
+                            0)) {
                         if (sandbox->send(SandboxMessage(SandboxMessage::CONFIG, cfg.toJson()), nullptr, true)) {
                             m_sandboxes[id] = std::move(sandbox);
                         } else {
@@ -1404,35 +1514,104 @@ void Server::runSandboxChain() {
         sleep(10);
     }
 
-    if (!threadShouldExit()) {
-        logln("creating worker");
-        auto w = std::make_shared<Worker>(workerMasterSocket, m_sandboxConfig);
-        w->startThread();
-        if (w->isThreadRunning()) {
-            m_workers.add(w);
+    HangGuard::start();
 
-            auto audioTime = Metrics::getStatistic<TimeStatistic>("audio");
-            auto bytesOutMeter = Metrics::getStatistic<Meter>("NetBytesOut");
-            auto bytesInMeter = Metrics::getStatistic<Meter>("NetBytesIn");
+    std::shared_ptr<ProcessorChain> chain;
+    uint16 lastSession = 0;
 
-            while (!w->waitForThreadToExit(1000) && !threadShouldExit()) {
-                json jmetrics;
-                jmetrics["LoadedCount"] = Processor::loadedCount.load();
-                jmetrics["NetBytesOut"] = bytesOutMeter->rate_1min();
-                jmetrics["NetBytesIn"] = bytesInMeter->rate_1min();
-                jmetrics["RPS"] = audioTime->getMeter().rate_1min();
-                json jtimes = json::array();
-                for (auto& hist : audioTime->get1minValues()) {
-                    jtimes.push_back(hist.toJson());
-                }
-                jmetrics["audio"] = jtimes;
-                m_sandboxController->send(SandboxMessage(SandboxMessage::METRICS, jmetrics), nullptr, true);
-            }
-
-            shutdownWorkers();
-        } else {
-            logln("failed to start worker thread");
+    while (!threadShouldExit()) {
+        HandshakeRequest cfg;
+        {
+            std::lock_guard<std::mutex> lock(m_sandboxConfigMtx);
+            cfg = m_sandboxConfig;
+            m_sandboxAttach = false;
+            HangGuard::attachWaiting = false;
         }
+
+        logln("creating worker");
+        auto w = std::make_shared<Worker>(workerMasterSocket, cfg, 0, chain, cfg.session == lastSession);
+        chain.reset();
+        lastSession = cfg.session;
+        w->startThread();
+        if (!w->isThreadRunning()) {
+            logln("failed to start worker thread");
+            break;
+        }
+        HangGuard::setWorker(w);
+        m_workers.add(w);
+
+        auto audioTime = Metrics::getStatistic<TimeStatistic>("audio");
+        auto bytesOutMeter = Metrics::getStatistic<Meter>("NetBytesOut");
+        auto bytesInMeter = Metrics::getStatistic<Meter>("NetBytesIn");
+
+        while (!w->waitForThreadToExit(1000) && !threadShouldExit()) {
+            if (m_sandboxAttach) {
+                // the client opened a new connection before we noticed that the old one is gone
+                w->shutdown();
+            }
+            json jmetrics;
+            jmetrics["LoadedCount"] = Processor::loadedCount.load();
+            jmetrics["NetBytesOut"] = bytesOutMeter->rate_1min();
+            jmetrics["NetBytesIn"] = bytesInMeter->rate_1min();
+            jmetrics["RPS"] = audioTime->getMeter().rate_1min();
+            json jtimes = json::array();
+            for (auto& hist : audioTime->get1minValues()) {
+                jtimes.push_back(hist.toJson());
+            }
+            jmetrics["audio"] = jtimes;
+            m_sandboxController->send(SandboxMessage(SandboxMessage::METRICS, jmetrics), nullptr, true);
+        }
+
+        shutdownWorkers();
+
+        if (threadShouldExit() || !cfg.isFlag(HandshakeRequest::KEEP_LOADED)) {
+            break;
+        }
+
+        chain = w->getChain();
+        if (w->isQuitRequested()) {
+            logln("client does not want to keep its plugins");
+            break;
+        }
+        w.reset();
+
+        if (nullptr == chain || chain->getSize() == 0) {
+            chain.reset();
+            if (!m_sandboxAttach) {
+                break;
+            }
+        } else if (!m_sandboxAttach) {
+            logln("client is gone, keeping " << (int)chain->getSize() << " plugin(s) in memory");
+            m_sandboxController->send(SandboxMessage(SandboxMessage::PARKED, {}), nullptr, true);
+        }
+
+        while (!m_sandboxAttach && !threadShouldExit()) {
+            sleepExitAware(20);
+        }
+
+        if (!threadShouldExit()) {
+            workerMasterSocket = std::make_shared<StreamingSocket>();
+#ifndef JUCE_WINDOWS
+            setsockopt(workerMasterSocket->getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, nullptr, 0);
+#endif
+            if (!createWorkerListener(workerMasterSocket, getOpt("isLocal", false), m_port)) {
+                logln("failed to create worker listener");
+                break;
+            }
+            logln("a client is back, new port is " << m_port);
+            if (!m_sandboxController->send(SandboxMessage(SandboxMessage::SANDBOX_PORT, {{"port", m_port}}), nullptr,
+                                           true)) {
+                logln("failed to send sandbox port");
+                break;
+            }
+        }
+    }
+
+    HangGuard::exitRequested();
+
+    if (nullptr != chain) {
+        chain->clear();
+        chain.reset();
     }
 
     logln("terminating sandbox connection to master");
@@ -1528,6 +1707,7 @@ bool Server::sendHandshakeResponse(StreamingSocket* sock, bool sandboxEnabled, i
     if (sandboxEnabled) {
         resp.setFlag(HandshakeResponse::SANDBOX_ENABLED);
     }
+    resp.setFlag(HandshakeResponse::SKIP_SILENT);
     if (m_screenLocalMode) {
         resp.setFlag(HandshakeResponse::LOCAL_MODE);
     }
@@ -1581,8 +1761,103 @@ void Server::handleMessageFromSandbox(SandboxMaster& sandbox, const SandboxMessa
         updateSandboxNetworkStats(sandbox.id, jsonGetValue(msg.data, "LoadedCount", (uint32)0),
                                   jsonGetValue(msg.data, "NetBytesIn", 0.0), jsonGetValue(msg.data, "NetBytesOut", 0.0),
                                   jsonGetValue(msg.data, "RPS", 0.0), hists);
+    } else if (msg.type == SandboxMessage::PARKED) {
+        logln("sandbox " << sandbox.id << " has no client anymore, its plugins stay in memory");
+        sandbox.parkedSince = Time::currentTimeMillis();
+        sandbox.parked = true;
+        if (m_sandboxHasScreen == sandbox.id) {
+            m_sandboxHasScreen.clear();
+        }
     } else {
         logln("received unhandled message from sandbox " << sandbox.id);
+    }
+}
+
+void Server::sendPortToClient(const String& sandboxId, std::shared_ptr<StreamingSocket> clnt, int port) {
+    traceScope();
+    if (!sendHandshakeResponse(clnt.get(), true, port)) {
+        logln("failed to send handshake response for sandbox " << sandboxId);
+        std::shared_ptr<SandboxMaster> deleter;
+        if (m_sandboxes.getAndRemove(sandboxId, deleter)) {
+            deleter->terminate();
+            m_sandboxDeleter->add(std::move(deleter));
+        }
+    }
+    clnt->close();
+}
+
+bool Server::reattachSandbox(const HandshakeRequest& cfg, bool isLocal, std::shared_ptr<StreamingSocket> clnt) {
+    traceScope();
+    std::shared_ptr<SandboxMaster> found;
+    for (auto& sandbox : m_sandboxes.getValues()) {
+        if (nullptr == sandbox || !sandbox->keepLoaded || sandbox->clientId != cfg.clientId ||
+            sandbox->isLocal != isLocal) {
+            continue;
+        }
+        if (sandbox->session == cfg.session) {
+            // the same plugin instance is back, we might not even have noticed that it was gone
+            found = sandbox;
+            break;
+        }
+        // If the sandbox is in use by someone else, there is a copy of the project open and both need their own plugins
+        if (sandbox->parked && (nullptr == found || sandbox->parkedSince > found->parkedSince)) {
+            found = sandbox;
+        }
+    }
+    if (nullptr == found) {
+        return false;
+    }
+    logln("client is back, reusing sandbox " << found->id);
+    found->parked = false;
+    found->session = cfg.session;
+    found->setOnPortReceived([this, id = found->id, clnt](int port) { sendPortToClient(id, clnt, port); });
+    if (!found->send(SandboxMessage(SandboxMessage::ATTACH, cfg.toJson()), nullptr, true)) {
+        logln("failed to send message to sandbox " << found->id);
+        found->setOnPortReceived(nullptr);
+        handleDisconnectFromSandbox(*found);
+        return false;
+    }
+    return true;
+}
+
+int Server::getNumParked() const {
+    int num = 0;
+    for (auto& sandbox : m_sandboxes.getValues()) {
+        num += nullptr != sandbox && sandbox->parked ? 1 : 0;
+    }
+    return num;
+}
+
+void Server::checkParked() {
+    auto now = Time::currentTimeMillis();
+    bool all = m_unloadParked.exchange(false);
+    if (!all && now - m_lastParkedCheck < 1000) {
+        return;
+    }
+    m_lastParkedCheck = now;
+
+    std::shared_ptr<SandboxMaster> oldest;
+    for (auto& sandbox : m_sandboxes.getValues()) {
+        if (nullptr != sandbox && sandbox->parked) {
+            if (all || (m_keepLoadedMinutes > 0 && now - sandbox->parkedSince > m_keepLoadedMinutes * 60000ll)) {
+                logln("unloading parked sandbox " << sandbox->id << (all ? " (user request)" : " (time is up)"));
+                handleDisconnectFromSandbox(*sandbox);
+            } else if (nullptr == oldest || sandbox->parkedSince < oldest->parkedSince) {
+                oldest = sandbox;
+            }
+        }
+    }
+
+    // Make room if memory is getting low, one at a time, as it takes a moment until the memory is available
+    if (nullptr != oldest && now - m_lastParkedUnload > 3000) {
+        int64 totalMB = SystemStats::getMemorySizeInMegabytes(), freeMB = getFreeMemoryMB();
+        int64 minFreeMB = m_keepLoadedMinFreeMB > 0 ? m_keepLoadedMinFreeMB : totalMB * 15 / 100;
+        if (freeMB >= 0 && freeMB < minFreeMB) {
+            logln("unloading parked sandbox " << oldest->id << " (low memory: " << freeMB << " MB free, limit is "
+                                              << minFreeMB << " MB)");
+            m_lastParkedUnload = now;
+            handleDisconnectFromSandbox(*oldest);
+        }
     }
 }
 
@@ -1598,6 +1873,7 @@ void Server::handleDisconnectFromSandbox(SandboxMaster& sandbox) {
         Metrics::getStatistic<Meter>("NetBytesOut")->removeExtRate1min(sandbox.id);
         Metrics::getStatistic<Meter>("NetBytesIn")->removeExtRate1min(sandbox.id);
         deleter->terminate();
+        deleter->setOnPortReceived(nullptr);  // closes the connection to a waiting client, it is going to retry
         m_sandboxDeleter->add(std::move(deleter));
     }
 }
@@ -1611,6 +1887,7 @@ void Server::handleDisconnectedFromMaster() {
     traceScope();
     if (m_sandboxConnectedToMaster.exchange(false)) {
         logln("disconnected from sandbox master");
+        HangGuard::exitRequested();
         signalThreadShouldExit();
         getApp()->prepareShutdown();
     }
@@ -1620,8 +1897,15 @@ void Server::handleMessageFromMaster(const SandboxMessage& msg) {
     traceScope();
     if (msg.type == SandboxMessage::CONFIG) {
         logln("config message from sandbox master: " << msg.data.dump());
+        std::lock_guard<std::mutex> lock(m_sandboxConfigMtx);
         m_sandboxConfig.fromJson(msg.data);
         m_sandboxReady = true;
+    } else if (msg.type == SandboxMessage::ATTACH) {
+        logln("attach message from sandbox master: " << msg.data.dump());
+        std::lock_guard<std::mutex> lock(m_sandboxConfigMtx);
+        m_sandboxConfig.fromJson(msg.data);
+        m_sandboxAttach = true;
+        HangGuard::attachWaiting = true;
     } else if (msg.type == SandboxMessage::HIDE_EDITOR) {
         if (m_workers.size() > 0) {
             auto m = std::make_shared<Message<HidePlugin>>();

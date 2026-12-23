@@ -1217,6 +1217,34 @@ void Processor::setStateInformation(const String& settings) {
     }
 }
 
+void Processor::rememberLoadedState(const String& settings) {
+    traceScope();
+    m_loadedSettings = settings;
+    getStateInformation(m_loadedState);
+}
+
+void Processor::restoreState(const String& settings) {
+    traceScope();
+    String state;
+    getStateInformation(state);
+    if (state.isNotEmpty() && (state == settings || (settings == m_loadedSettings && state == m_loadedState))) {
+        logln("'" << m_name << "' is still loaded as the client needs it, nothing to load");
+    } else {
+        logln("'" << m_name << "' is still loaded but with a different state, applying the state of the client");
+        setStateInformation(settings);
+        rememberLoadedState(settings);
+    }
+}
+
+void Processor::closeEditorWindows() {
+    traceScope();
+    for (auto& w : m_windows) {
+        if (nullptr != w) {
+            runOnMsgThreadSync([&] { w.reset(); });
+        }
+    }
+}
+
 bool Processor::checkBusesLayoutSupported(const AudioProcessor::BusesLayout& layout) {
     if (!m_isClient) {
         if (auto p = getPlugin(0)) {

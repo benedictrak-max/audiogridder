@@ -32,7 +32,9 @@ class AudioWorker : public Thread, public LogTagDelegate {
     AudioWorker(LogTag* tag);
     virtual ~AudioWorker() override;
 
-    void init(std::unique_ptr<StreamingSocket> s, HandshakeRequest cfg);
+    void init(std::unique_ptr<StreamingSocket> s, HandshakeRequest cfg, std::shared_ptr<ProcessorChain> kept = nullptr);
+    std::shared_ptr<ProcessorChain> getChain() const { return m_chain; }
+    void unloadUnused() { m_chain->unloadUnused(); }
 
     void run() override;
     void shutdown();
@@ -58,7 +60,8 @@ class AudioWorker : public Thread, public LogTagDelegate {
     int getChannelsOut() const { return m_channelsOut; }
     int getChannelsSC() const { return m_channelsSC; }
 
-    bool addPlugin(const String& id, const String& settings, const String& layout, uint64 monoChannels, String& err);
+    bool addPlugin(const String& id, const String& settings, const String& layout, uint64 monoChannels, String& err,
+                   bool keepState = false);
     void delPlugin(int idx);
     void exchangePlugins(int idxA, int idxB);
     std::shared_ptr<Processor> getProcessor(int idx) const { return m_chain->getProcessor(idx); }
@@ -92,8 +95,10 @@ class AudioWorker : public Thread, public LogTagDelegate {
     ChannelMapper m_channelMapper;
     double m_sampleRate;
     int m_samplesPerBlock;
+    bool m_skipSilent = false;
     bool m_doublePrecission;
     std::shared_ptr<ProcessorChain> m_chain;
+    bool m_keepLoaded = false;
     static std::unordered_map<String, RecentsListType> m_recents;
     static std::mutex m_recentsMtx;
 

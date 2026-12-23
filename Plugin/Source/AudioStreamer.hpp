@@ -8,6 +8,7 @@
 #ifndef AudioStreamer_hpp
 #define AudioStreamer_hpp
 
+#include <deque>
 #include <memory>
 
 #include "Client.hpp"
@@ -43,6 +44,15 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         }
         m_readBuffer.audio.clear();
 
+        // With buffers, blocks are sent without waiting for the previous one to come back: the receiver thread collects
+        // the results. A lost network packet is then repaired by TCP within a few ms (fast retransmit), instead of
+        // stopping everything until the retransmission timeout of the OS (200-350ms) has passed.
+        if (m_queueSize > 0) {
+            setupAudioSocket(m_socket.get());
+            m_maxInFlight = (size_t)jmax(2, clnt->NUM_OF_BUFFERS.load());
+            m_receiver = std::make_unique<Receiver>(*this);
+        }
+
         m_bytesOutMeter = Metrics::getStatistic<Meter>("NetBytesOut");
         m_bytesInMeter = Metrics::getStatistic<Meter>("NetBytesIn");
     }
@@ -52,10 +62,17 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         logln("audio streamer cleaning up");
         signalThreadShouldExit();
         if (m_queueSize > 0) {
+            m_receiver->signalThreadShouldExit();
+            notifyPending();
             notifyWrite();
             notifyRead();
         }
         waitForThreadAndLog(getLogTagSource(), this);
+        if (nullptr != m_receiver) {
+            waitForThreadAndLog(getLogTagSource(), m_receiver.get());
+        }
+        m_durationLocal.clear();
+        m_durationGlobal.clear();
         logln("audio streamer cleanup done");
     }
 
@@ -77,44 +94,30 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         logln("audio streamer ready, isDouble = " << (int)isDouble);
         while (!threadShouldExit() && !m_error && m_socket->isConnected()) {
             if (m_queueSize > 0) {
-                while (m_writeQ.read_available() > 0) {
-                    AudioMidiBuffer buf;
-                    m_writeQ.pop(buf);
-                    if (!buf.skip) {
-                        m_durationLocal.reset();
-                        m_durationGlobal.reset();
-                        if (!sendInternal(buf)) {
-                            logln("error: " << getInstanceString() << ": send failed");
-                            setError();
-                            return;
-                        }
-                        MessageHelper::Error err;
-                        if (!readInternal(buf, &err)) {
-                            logln("error: " << getInstanceString() << ": read failed: " << err.toString());
-                            setError();
-                            return;
-                        }
-                        // drop samples in case we had read error(s)
-                        if (m_dropSamples > 0) {
-                            int samples = m_dropSamples.exchange(0);
-                            if (samples < buf.workingSamples) {
-                                buf.consume(samples);
-                            } else {
-                                m_dropSamples += samples - buf.workingSamples;
-                                buf.workingSamples = 0;
+                while (m_writeQ.read_available() > 0 && waitInFlight()) {
+                    Pending pending;
+                    m_writeQ.pop(pending.buf);
+                    if (!pending.buf.skip) {
+                        pending.start = Time::getHighResolutionTicks();
+                        MemoryOutputStream out(m_sendBlock, false);
+                        AudioMessage msg(m_client);
+                        auto& buf = pending.buf;
+                        msg.serializeToServer(out, buf.audio, buf.midi, buf.posInfo, buf.channelsRequested,
+                                              buf.samplesRequested);
+                        out.flush();
+                        // the receiver has to know about the block, before the result can arrive
+                        addPending(std::move(pending));
+                        if (!sendWhileReading(m_socket.get(), static_cast<const char*>(m_sendBlock.getData()),
+                                              (int)out.getDataSize(), [this] { return m_error || threadShouldExit(); },
+                                              nullptr, m_bytesOutMeter.get())) {
+                            if (!threadShouldExit() && !m_error) {
+                                logln("error: " << getInstanceString() << ": send failed");
+                                setError();
                             }
+                            return;
                         }
-                        m_durationLocal.update();
-                        m_durationGlobal.update();
                     } else {
-                        // add silence
-                        buf.audio.setSize(buf.channelsRequested, buf.samplesRequested);
-                        buf.audio.clear();
-                        buf.workingSamples = buf.samplesRequested;
-                    }
-                    if (buf.workingSamples > 0) {
-                        m_readQ.push(std::move(buf));
-                        notifyRead();
+                        addPending(std::move(pending));
                     }
                 }
                 waitWrite();
@@ -133,9 +136,20 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 }
             }
         }
-        m_durationLocal.clear();
-        m_durationGlobal.clear();
+        if (m_queueSize == 0) {
+            m_durationLocal.clear();
+            m_durationGlobal.clear();
+        }
         logln("audio streamer terminated");
+    }
+
+    // Start the threads, use this instead of startRealtimeThread()
+    void start(const RealtimeOptions& opts) {
+        traceScope();
+        if (nullptr != m_receiver) {
+            m_receiver->startRealtimeThread(opts);
+        }
+        startRealtimeThread(opts);
     }
 
     bool send(AudioBuffer<T>& buffer, MidiBuffer& midi, AudioPlayHead::PositionInfo& posInfo) {
@@ -525,8 +539,104 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         }
     };
 
+    // A block that has been sent, the result is outstanding
+    struct Pending {
+        AudioMidiBuffer buf;
+        int64 start = 0;
+    };
+
+    struct Receiver : Thread {
+        AudioStreamer& streamer;
+        Receiver(AudioStreamer& s) : Thread("AudioReceiver"), streamer(s) {}
+        void run() override { streamer.receive(); }
+    };
+
+    void addPending(Pending&& p) {
+        {
+            std::lock_guard<std::mutex> lock(m_pendingMtx);
+            m_pending.push_back(std::move(p));
+        }
+        m_pendingCv.notify_all();
+    }
+
+    void notifyPending() {
+        std::lock_guard<std::mutex> lock(m_pendingMtx);
+        m_pendingCv.notify_all();
+    }
+
+    // Wait until there is room for another block on its way
+    bool waitInFlight() {
+        std::unique_lock<std::mutex> lock(m_pendingMtx);
+        m_pendingCv.wait(lock, [this] { return m_pending.size() < m_maxInFlight || m_error || threadShouldExit(); });
+        return !m_error && !threadShouldExit();
+    }
+
+    // Receiver thread: collect the results in the order the blocks have been sent
+    void receive() {
+        traceScope();
+        while (!m_receiver->threadShouldExit() && !m_error) {
+            Pending* pending = nullptr;
+            {
+                std::unique_lock<std::mutex> lock(m_pendingMtx);
+                m_pendingCv.wait(lock,
+                                 [this] { return !m_pending.empty() || m_error || m_receiver->threadShouldExit(); });
+                if (m_error || m_receiver->threadShouldExit()) {
+                    break;
+                }
+                // references to deque elements stay valid when adding to the end, only this thread removes elements
+                pending = &m_pending.front();
+            }
+            auto& buf = pending->buf;
+            if (!buf.skip) {
+                MessageHelper::Error err;
+                if (!readInternal(buf, &err)) {
+                    if (!m_receiver->threadShouldExit() && !m_error) {
+                        logln("error: " << getInstanceString() << ": read failed: " << err.toString());
+                        setError();
+                    }
+                    break;
+                }
+                // drop samples in case we had read error(s)
+                if (m_dropSamples > 0) {
+                    int samples = m_dropSamples.exchange(0);
+                    if (samples < buf.workingSamples) {
+                        buf.consume(samples);
+                    } else {
+                        m_dropSamples += samples - buf.workingSamples;
+                        buf.workingSamples = 0;
+                    }
+                }
+                m_durationLocal.setStart(pending->start);
+                m_durationGlobal.setStart(pending->start);
+                m_durationLocal.update();
+                m_durationGlobal.update();
+            } else {
+                // add silence
+                buf.audio.setSize(buf.channelsRequested, buf.samplesRequested);
+                buf.audio.clear();
+                buf.workingSamples = buf.samplesRequested;
+            }
+            if (buf.workingSamples > 0) {
+                m_readQ.push(std::move(buf));
+                notifyRead();
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_pendingMtx);
+                m_pending.pop_front();
+            }
+            m_pendingCv.notify_all();
+        }
+        logln("audio receiver terminated");
+    }
+
     Client* m_client;
     std::unique_ptr<StreamingSocket> m_socket;
+    std::unique_ptr<Receiver> m_receiver;
+    std::deque<Pending> m_pending;
+    std::mutex m_pendingMtx;
+    std::condition_variable m_pendingCv;
+    size_t m_maxInFlight = 0;
+    MemoryBlock m_sendBlock;
     size_t m_queueSize, m_queueHighWaterMark;
     boost::lockfree::spsc_queue<AudioMidiBuffer> m_writeQ, m_readQ;
     std::mutex m_writeMtx, m_readMtx, m_sockMtx;
@@ -547,11 +657,12 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
     void setError() {
         traceScope();
+        m_error = true;
         m_sockMtx.lock();
         m_socket->close();
         m_sockMtx.unlock();
-        m_error = true;
         m_client->setError();
+        notifyPending();
         if (m_queueSize > 0) {
             notifyRead();
             notifyWrite();
@@ -632,6 +743,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     bool readInternal(AudioMidiBuffer& buffer, MessageHelper::Error* e) {
         traceScope();
         AudioMessage msg(m_client);
+        msg.setSkipSilent(m_client->isSkipSilent());
         if (buffer.audio.getNumChannels() < buffer.channelsRequested ||
             buffer.audio.getNumSamples() < buffer.samplesRequested) {
             buffer.audio.setSize(buffer.channelsRequested, buffer.samplesRequested);

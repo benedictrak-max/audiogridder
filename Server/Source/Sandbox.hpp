@@ -46,7 +46,19 @@ struct SandboxMaster : ChildProcessCoordinator, SandboxPeer {
     SandboxMaster(Server& server, const String& id);
 
     String id;
-    std::function<void(int)> onPortReceived;
+
+    // Info about the client, to be able to give it back its plugins
+    uint64 clientId = 0;
+    std::atomic<uint16> session{0};
+    bool keepLoaded = false;
+    bool isLocal = false;
+    std::atomic_bool parked{false};
+    std::atomic<int64> parkedSince{0};
+
+    void setOnPortReceived(std::function<void(int)> fn) {
+        std::lock_guard<std::mutex> lock(m_portMtx);
+        m_onPortReceived = std::move(fn);
+    }
 
     // ChildProcessMaster
     void handleConnectionLost() override;
@@ -56,6 +68,10 @@ struct SandboxMaster : ChildProcessCoordinator, SandboxPeer {
     // SandboxPeer
     bool sendMessage(const MemoryBlock& data) override { return sendMessageToWorker(data); }
     void handleMessage(const SandboxMessage&) override;
+
+  private:
+    std::function<void(int)> m_onPortReceived;
+    std::mutex m_portMtx;
 };
 
 struct SandboxSlave : ChildProcessWorker, SandboxPeer {
