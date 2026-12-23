@@ -1973,8 +1973,9 @@ void PluginProcessor::TrayConnection::sendStatus() {
     j["colour"] = track.colour.getARGB();
     j["loadedPlugins"] = client.getLoadedPluginsString().toStdString();
     j["loadedPluginsOk"] = m_processor->m_loadedPluginsOk.load();
-    j["perfStream"] = tsStream->getMostRecentAverage();
-    j["perfProcess"] = tsProcess->getMostRecentAverage();
+    j["perfStream"] = m_processor->m_prepared ? tsStream->getMostRecentAverage() : 0.0;
+    // the values don't change anymore when the track is switched off
+    j["perfProcess"] = m_processor->m_prepared ? tsProcess->getMostRecentAverage() : 0.0;
     j["blocks"] = client.NUM_OF_BUFFERS.load();
     j["serverNameId"] = m_processor->getActiveServerName().toStdString();
     j["serverHost"] = client.getServer().getHost().toStdString();

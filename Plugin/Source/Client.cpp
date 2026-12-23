@@ -487,7 +487,10 @@ void Client::init() {
         }
 
         // receive plugin list
-        updatePluginList();
+        if (!updatePluginList()) {
+            // Nobody is answering, try it again with a new connection
+            return;
+        }
 
         // The audio configuration might have changed while connecting
         std::lock_guard<std::mutex> cfgLock(m_audioCfgMtx);
@@ -1257,7 +1260,7 @@ void Client::restart() {
     msg.send(m_cmdOut.get());
 }
 
-void Client::updatePluginList(bool sendRequest) {
+bool Client::updatePluginList(bool sendRequest) {
     traceScope();
     Message<PluginList> msg(this);
     LockByID lock(*this, UPDATEPLUGINLIST, false);  // NOT enforcing the lock as this is called from init()
@@ -1268,7 +1271,7 @@ void Client::updatePluginList(bool sendRequest) {
     MessageHelper::Error err;
     if (!msg.read(m_cmdOut.get(), &err, LOAD_PLUGIN_TIMEOUT)) {
         logln("failed reading plugin list: " << err.toString());
-        return;
+        return false;
     }
     auto jlist = PLD(msg).getJson();
     if (jsonHasValue(jlist, "plugins")) {
@@ -1276,6 +1279,7 @@ void Client::updatePluginList(bool sendRequest) {
             m_plugins.push_back(ServerPlugin::fromJson(jplug));
         }
     }
+    return true;
 }
 
 void Client::updateCPULoad() {

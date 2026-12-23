@@ -77,14 +77,21 @@ static void start() {
         Thread::setCurrentThreadName("HangGuard");
         auto pending = std::make_shared<std::atomic_bool>(false);
         auto lastLoop = Time::currentTimeMillis();
+        int64 waitingSince = 0;
         while (true) {
             Thread::sleep(500);
             auto now = Time::currentTimeMillis();
             if (now - lastLoop > 5000) {
                 // the computer was sleeping
                 lastAlive = now;
+                waitingSince = 0;
             }
             lastLoop = now;
+            if (!attachWaiting) {
+                waitingSince = 0;
+            } else if (waitingSince == 0) {
+                waitingSince = now;
+            }
             if (exitSince > 0) {
                 if (now - exitSince > Defaults::HANG_TIMEOUT_EXIT) {
                     die("does not shut down");
@@ -100,6 +107,8 @@ static void start() {
             auto stuck = now - lastAlive;
             if (attachWaiting && stuck > Defaults::HANG_TIMEOUT_ATTACH) {
                 die("its client wants to reconnect");
+            } else if (waitingSince > 0 && now - waitingSince > Defaults::HANG_TIMEOUT_WORKER) {
+                die("its previous connection does not end");
             } else if (stuck > Defaults::HANG_TIMEOUT_NO_CLIENT && isClientGone()) {
                 die("its client is gone");
             } else if (stuck > Defaults::HANG_TIMEOUT_MAX) {

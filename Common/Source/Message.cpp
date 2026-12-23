@@ -112,6 +112,7 @@ bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::
     int offset = 0;
     const int tries = jmax(1, timeoutMilliseconds / 100);
     int maxTries = tries;
+    auto lastProgress = Time::getMillisecondCounter();
     while (offset < size) {
         if (nullptr == socket || !socket->isConnected()) {
             MessageHelper::seterr(e, MessageHelper::E_STATE);
@@ -148,10 +149,14 @@ bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::
         }
 #if defined(JUCE_WINDOWS)
         const int flags = 0;
-#elif defined(MSG_NOSIGNAL)
+#else
+#if defined(MSG_NOSIGNAL)
         const int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
 #else
         const int flags = MSG_DONTWAIT;
+#endif
+        // macOS ignores MSG_DONTWAIT for sending. Reading from the socket might have changed the mode, so set it always.
+        setNonBlocking(handle);
 #endif
 #ifdef JUCE_WINDOWS
         auto len = (int)::send((SOCKET)handle, data + offset, size - offset, flags);
@@ -168,8 +173,15 @@ bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::
                 MessageHelper::seterr(e, MessageHelper::E_SYSCALL);
                 return false;
             }
+            // Reported as writable, but it is not: never spin without a limit
+            if ((nullptr != abortFn && abortFn()) || Time::getMillisecondCounter() - lastProgress > (uint32)timeoutMilliseconds) {
+                MessageHelper::seterr(e, MessageHelper::E_TIMEOUT);
+                return false;
+            }
+            Thread::sleep(1);
         } else {
             offset += len;
+            lastProgress = Time::getMillisecondCounter();
             maxTries = tries;
         }
     }
@@ -227,7 +239,7 @@ bool setNonBlocking(int handle) noexcept {
     if (socketFlags == -1) {
         return false;
     }
-    socketFlags &= ~O_NONBLOCK;
+    socketFlags |= O_NONBLOCK;
     return fcntl(handle, F_SETFL, socketFlags) == 0;
 #endif
 }
