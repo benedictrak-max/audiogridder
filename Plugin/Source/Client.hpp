@@ -179,6 +179,9 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
 
     bool isReady(int timeout = 1000);
     bool isReadyLockFree();
+    // Connected and all plugins of the chain are loaded on the server (or failed to). Until then the client thread is
+    // busy with loading and other threads should neither wait for it nor ask the server for anything.
+    bool isSynced() { return isReadyLockFree() && m_synced; }
     void init(int channelsIn, int channelsOut, int channelsSC, double rate, int samplesPerBlock, bool doublePrecission);
 
     void reconnect() { m_needsReconnect = true; }
@@ -208,7 +211,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     void delPlugin(int idx);
     void editPlugin(int idx, int channel, int x, int y);
     void hidePlugin();
-    String getPluginSettings(int idx);
+    // Returns an empty string on errors or if the settings on the server are still knownSettings
+    String getPluginSettings(int idx, const String& knownSettings = {});
     void setPluginSettings(int idx, String settings);
     void bypassPlugin(int idx);
     void unbypassPlugin(int idx);
@@ -270,9 +274,11 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     ServerInfo m_srvInfo;
     float m_srvLoad = 0.0f;
     bool m_srvLocalMode = false;
+    std::atomic_bool m_askSettings{false};  // the server asks for the settings of a plugin if it needs them
     std::atomic_bool m_skipSilent{false};  // the server does not send silent channels
     int m_srvLoadLastUpdated = 0;
-    bool m_needsReconnect = false;
+    std::atomic_bool m_needsReconnect{false};
+    std::mutex m_audioCfgMtx;  // the parameters below up to m_samplesPerBlock
     double m_sampleRate = 0;
     bool m_doublePrecission = false;
 
@@ -284,6 +290,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     std::atomic_int m_latencyManual{0};
 
     std::atomic_bool m_ready{false};
+    std::atomic_bool m_synced{false};
     std::atomic_bool m_error{false};
     std::atomic<uint32> m_lastReadyTime{0};
 

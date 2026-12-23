@@ -121,6 +121,7 @@ void Client::run() {
                 if (m_onConnectCallback) {
                     m_onConnectCallback();
                 }
+                m_synced = true;
             } else if (lastState) {
                 if (m_onCloseCallback) {
                     m_onCloseCallback();
@@ -312,7 +313,8 @@ void Client::init(int channelsIn, int channelsOut, int channelsSC, double rate, 
     logln("init: channelsIn=" << channelsIn << " channelsOut=" << channelsOut << " channelsSC=" << channelsSC
                               << " rate=" << rate << " samplesPerBlock=" << samplesPerBlock
                               << " doublePrecission=" << (int)doublePrecission);
-    LockByID lock(*this, INIT1);
+    // Don't use the client lock here: this is called by the DAW, while the client thread might be busy with loading
+    std::lock_guard<std::mutex> lock(m_audioCfgMtx);
     if (!m_ready || m_channelsIn != channelsIn || m_channelsOut != channelsOut || m_channelsSC != channelsSC ||
         m_sampleRate != rate || m_samplesPerBlock != samplesPerBlock || m_doublePrecission != doublePrecission) {
         m_channelsIn = channelsIn;
@@ -335,11 +337,28 @@ void Client::init() {
 
     LockByID lock(*this, INIT2);
 
+    m_synced = false;
+
+    int channelsIn, channelsOut, channelsSC, samplesPerBlock;
+    double sampleRate;
+    bool doublePrecission;
+
+    {
+        std::lock_guard<std::mutex> cfgLock(m_audioCfgMtx);
+        channelsIn = m_channelsIn;
+        channelsOut = m_channelsOut;
+        channelsSC = m_channelsSC;
+        samplesPerBlock = m_samplesPerBlock;
+        sampleRate = m_sampleRate;
+        doublePrecission = m_doublePrecission;
 #if !JucePlugin_IsMidiEffect
-    if (m_channelsOut == 0 || m_sampleRate == 0.0 || m_samplesPerBlock == 0) {
-        return;
-    }
+        if (channelsOut == 0 || sampleRate == 0.0 || samplesPerBlock == 0) {
+            return;
+        }
 #endif
+        // From here on any change requires another reconnect
+        m_needsReconnect = false;
+    }
 
     m_error = true;
     m_cmdOut = std::make_unique<StreamingSocket>();
@@ -360,12 +379,12 @@ void Client::init() {
 
     if (m_cmdOut->isConnected()) {
         HandshakeRequest cfg = {AG_PROTOCOL_VERSION,
-                                m_channelsIn,
-                                m_channelsOut,
-                                m_channelsSC,
-                                m_sampleRate,
-                                m_samplesPerBlock,
-                                m_doublePrecission,
+                                channelsIn,
+                                channelsOut,
+                                channelsSC,
+                                sampleRate,
+                                samplesPerBlock,
+                                doublePrecission,
                                 getTagId(),
                                 0,
                                 0,
@@ -397,6 +416,7 @@ void Client::init() {
 
         m_srvLocalMode = resp.isFlag(HandshakeResponse::LOCAL_MODE);
         m_skipSilent = resp.isFlag(HandshakeResponse::SKIP_SILENT);
+        m_askSettings = resp.isFlag(HandshakeResponse::ASK_SETTINGS);
         logln("server local mode is " << (int)m_srvLocalMode);
 
         File workerSocketPath;
@@ -442,14 +462,17 @@ void Client::init() {
         if (nullptr != audioSock) {
             logln("audio connection established");
             RealtimeOptions opts;
-            opts.workDurationMs = (uint32)round(m_samplesPerBlock / m_sampleRate * 1000) - 1;
-            std::lock_guard<std::mutex> audiolck(m_audioMtx);
-            if (m_doublePrecission) {
-                m_audioStreamerD = std::make_shared<AudioStreamer<double>>(this, audioSock);
-                m_audioStreamerD->start(opts);
+            opts.workDurationMs = (uint32)round(samplesPerBlock / sampleRate * 1000) - 1;
+            if (doublePrecission) {
+                auto streamer = std::make_shared<AudioStreamer<double>>(this, audioSock);
+                streamer->start(opts);
+                std::lock_guard<std::mutex> audiolck(m_audioMtx);
+                m_audioStreamerD = streamer;
             } else {
-                m_audioStreamerF = std::make_shared<AudioStreamer<float>>(this, audioSock);
-                m_audioStreamerF->start(opts);
+                auto streamer = std::make_shared<AudioStreamer<float>>(this, audioSock);
+                streamer->start(opts);
+                std::lock_guard<std::mutex> audiolck(m_audioMtx);
+                m_audioStreamerF = streamer;
             }
         } else {
             return;
@@ -466,9 +489,10 @@ void Client::init() {
         // receive plugin list
         updatePluginList();
 
-        m_ready = true;
+        // The audio configuration might have changed while connecting
+        std::lock_guard<std::mutex> cfgLock(m_audioCfgMtx);
         m_error = false;
-        m_needsReconnect = false;
+        m_ready = !m_needsReconnect;
     } else {
         logln("connection to server failed");
     }
@@ -525,18 +549,14 @@ void Client::close() {
         }
         m_cmdOut.reset();
     }
-    m_audioMtx.lock();
-    if (nullptr != m_audioStreamerD && m_audioStreamerD->isThreadRunning()) {
-        m_audioStreamerD->signalThreadShouldExit();
-        m_audioStreamerD->waitForThreadToExit(100);
-        m_audioStreamerD.reset();
+    // The audio thread of the DAW needs m_audioMtx, so stop the streamers (destructor) without holding it
+    std::shared_ptr<AudioStreamer<double>> streamerD;
+    std::shared_ptr<AudioStreamer<float>> streamerF;
+    {
+        std::lock_guard<std::mutex> audiolck(m_audioMtx);
+        streamerD.swap(m_audioStreamerD);
+        streamerF.swap(m_audioStreamerF);
     }
-    if (nullptr != m_audioStreamerF && m_audioStreamerF->isThreadRunning()) {
-        m_audioStreamerF->signalThreadShouldExit();
-        m_audioStreamerF->waitForThreadToExit(100);
-        m_audioStreamerF.reset();
-    }
-    m_audioMtx.unlock();
 }
 
 Image Client::getPluginScreen() {
@@ -582,11 +602,18 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
     err.clear();
     MessageHelper::Error e;
     Message<AddPlugin> msg(this);
-    PLD(msg).setJson({{"id", id.toStdString()},
-                      {"settings", settings.toStdString()},
-                      {"layout", layout.toStdString()},
-                      {"monoChannels", monoChannels},
-                      {"keepState", keepState}});
+    json jmsg = {{"id", id.toStdString()},
+                 {"settings", ""},
+                 {"layout", layout.toStdString()},
+                 {"monoChannels", monoChannels},
+                 {"keepState", keepState}};
+    bool askSettings = keepState && m_askSettings;
+    if (askSettings) {
+        jmsg["askSettings"] = true;
+    } else {
+        jmsg["settings"] = settings.toStdString();
+    }
+    PLD(msg).setJson(jmsg);
 
     LockByID lock(*this, ADDPLUGIN);
 
@@ -600,6 +627,25 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             return false;
         }
         auto jresult = PLD(msgResult).getJson();
+        if (askSettings && jsonGetValue(jresult, "needSettings", false)) {
+            logln("the server needs the settings of " << id);
+            jmsg.erase("askSettings");
+            jmsg["settings"] = settings.toStdString();
+            PLD(msg).setJson(jmsg);
+            if (!msg.send(m_cmdOut.get())) {
+                err = "failed to finish load: timeout before sending the settings";
+                logln(err);
+                m_error = true;
+                return false;
+            }
+            timeout = TimeStatistic::Timeout(LOAD_PLUGIN_TIMEOUT);
+            if (!msgResult.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
+                err = "seems like the plugin crashed the server or did not load (" + e.toString() + ")";
+                logln("error: " << err);
+                return false;
+            }
+            jresult = PLD(msgResult).getJson();
+        }
         if (!jresult["success"].get<bool>()) {
             err = jresult["err"].get<std::string>();
             logln("load error: " << err);
@@ -662,6 +708,9 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         return true;
     }
 
+    err = "failed to finish load: timeout before the server received the settings";
+    logln(err);
+    m_error = true;
     return false;
 }
 
@@ -704,15 +753,24 @@ void Client::hidePlugin() {
     msg.send(m_cmdOut.get());
 }
 
-String Client::getPluginSettings(int idx) {
+String Client::getPluginSettings(int idx, const String& knownSettings) {
     traceScope();
     if (!isReadyLockFree()) {
         return {};
     };
     Message<GetPluginSettings> msg(this);
     PLD(msg).setNumber(idx);
+    Message<GetPluginSettingsIfChanged> msgIfChanged(this);
+    bool ifChanged = m_askSettings && knownSettings.isNotEmpty();
+    if (ifChanged) {
+        PLD(msgIfChanged)
+            .setJson({{"idx", idx}, {"hash", GetPluginSettingsIfChanged::getHash(knownSettings)}});
+    }
     LockByID lock(*this, GETPLUGINSETTINGS);
-    if (!msg.send(m_cmdOut.get())) {
+    if (!isSynced()) {
+        return {};
+    }
+    if (!(ifChanged ? msgIfChanged.send(m_cmdOut.get()) : msg.send(m_cmdOut.get()))) {
         m_error = true;
     } else {
         Message<PluginSettings> res(this);
@@ -832,7 +890,7 @@ void Client::setMonoChannels(int idx, uint64 channels) {
 
 float Client::getParameterValue(int idx, int channel, int paramIdx) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!isSynced()) {
         return 0;
     };
     Message<GetParameterValue> msg(this);
@@ -856,7 +914,7 @@ float Client::getParameterValue(int idx, int channel, int paramIdx) {
 
 void Client::setParameterValue(int idx, int channel, int paramIdx, float val) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!isSynced()) {
         return;
     };
     Message<ParameterValue> msg(this);
@@ -870,7 +928,7 @@ void Client::setParameterValue(int idx, int channel, int paramIdx, float val) {
 
 Array<Client::ParameterResult> Client::getAllParameterValues(int idx, int cnt) {
     traceScope();
-    if (cnt <= 0 || !isReadyLockFree()) {
+    if (cnt <= 0 || !isSynced()) {
         return {};
     };
     Message<GetAllParameterValues> msg(this);

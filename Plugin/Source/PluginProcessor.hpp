@@ -169,31 +169,29 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
             for (auto& p : presets) {
                 jpresets.push_back(p.toStdString());
             }
-            // for backwards compatibility
-            auto jparamsLegacy = json::array();
-            if (params.size() > 0) {
-                for (auto& p : params[0]) {
-                    jparamsLegacy.push_back(p.toJson());
-                }
-            }
             auto jparams = json::array();
-            for (size_t ch = 0; ch < params.size(); ch++) {
-                jparams.push_back(json::array());
-                for (auto& p : params[ch]) {
-                    jparams[ch].push_back(p.toJson());
+            for (auto& chParams : params) {
+                auto jch = json::array();
+                for (auto& p : chParams) {
+                    jch.push_back(p.toJson());
                 }
+                jparams.push_back(std::move(jch));
             }
-            return {idDeprecated.toStdString(),
-                    name.toStdString(),
-                    settings.toStdString(),
-                    jpresets,
-                    jparamsLegacy,
-                    bypassed,
-                    id.toStdString(),
-                    layout.toStdString(),
-                    monoChannels.toInt(),
-                    activeChannel,
-                    jparams};
+            // for backwards compatibility
+            auto jparamsLegacy = jparams.empty() ? json::array() : json(jparams[0]);
+            auto j = json::array();
+            j.push_back(idDeprecated.toStdString());
+            j.push_back(name.toStdString());
+            j.push_back(settings.toStdString());
+            j.push_back(std::move(jpresets));
+            j.push_back(std::move(jparamsLegacy));
+            j.push_back(bypassed);
+            j.push_back(id.toStdString());
+            j.push_back(layout.toStdString());
+            j.push_back(monoChannels.toInt());
+            j.push_back(activeChannel);
+            j.push_back(std::move(jparams));
+            return j;
         }
 
         LoadedPlugin() {}
@@ -590,12 +588,14 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     // Incremented when a state gets restored, m_stateOnServer is the last one that made it to the server. Both are
     // protected by m_loadedPluginsSyncMtx.
     uint64 m_stateCount = 1, m_stateOnServer = 0;
+    uint64 m_listCount = 0;  // incremented when plugins are added, removed or moved, same mutex
 
     // No two instances in this process must use the same id (copied tracks, copies of a project)
     static std::map<uint64, PluginProcessor*> m_permanentIds;
     static std::mutex m_permanentIdsMtx;
     void setPermanentId(uint64 id);
     void waitForReconnect();
+    void updateSettingsFromServer(const char* caller, bool okOnly);
 
     const WrapperType m_pluginWrapperType;
     ChannelSet m_activeChannels;

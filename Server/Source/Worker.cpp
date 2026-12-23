@@ -171,6 +171,9 @@ void Worker::run() {
                 case GetPluginSettings::Type:
                     handleMessage(Message<Any>::convert<GetPluginSettings>(msg));
                     break;
+                case GetPluginSettingsIfChanged::Type:
+                    handleMessage(Message<Any>::convert<GetPluginSettingsIfChanged>(msg));
+                    break;
                 case SetPluginSettings::Type:
                     handleMessage(Message<Any>::convert<SetPluginSettings>(msg));
                     break;
@@ -276,14 +279,25 @@ void Worker::handleMessage(std::shared_ptr<Message<AddPlugin>> msg) {
 
     String err;
     bool wasSidechainDisabled = m_audio->isSidechainDisabled();
-    bool success = m_audio->addPlugin(id, settings, layout, monoChannels, err, keepState);
-    if (!success) {
+    // The client did not send the settings, as we should have the plugin in memory. They can be large and many clients
+    // tend to reconnect at the same time.
+    bool canAsk = jsonGetValue(jmsg, "askSettings", false);
+    bool needSettings = false;
+    bool success = false;
+    if (!canAsk || keepState) {
+        success = m_audio->addPlugin(id, settings, layout, monoChannels, err, keepState,
+                                     canAsk ? &needSettings : nullptr);
+    } else {
+        needSettings = true;
+    }
+    if (!success && !needSettings) {
         logln("error: " << err);
     }
     std::shared_ptr<Processor> proc;
     json jresult;
     jresult["success"] = success;
     jresult["err"] = err.toStdString();
+    jresult["needSettings"] = needSettings;
     if (success) {
         if ((proc = m_audio->getProcessor(m_audio->getSize() - 1))) {
             jresult["latency"] = m_audio->getLatencySamples();
@@ -330,7 +344,7 @@ void Worker::handleMessage(std::shared_ptr<Message<AddPlugin>> msg) {
         m_cmdIn->close();
         return;
     }
-    logln("..." << (success ? "ok" : "failed"));
+    logln("..." << (success ? "ok" : needSettings ? "waiting for the settings" : "failed"));
     if (!success) {
         return;
     }
@@ -482,6 +496,24 @@ void Worker::handleMessage(std::shared_ptr<Message<GetPluginSettings>> msg) {
         proc->getStateInformation(settings);
     } else {
         logln("error: failed to read plugin settings: invalid index " << pPLD(msg).getNumber());
+    }
+    Message<PluginSettings> ret(this);
+    PLD(ret).setString(settings);
+    ret.send(m_cmdIn.get());
+}
+
+void Worker::handleMessage(std::shared_ptr<Message<GetPluginSettingsIfChanged>> msg) {
+    traceScope();
+    auto jmsg = pPLD(msg).getJson();
+    int idx = jsonGetValue(jmsg, "idx", -1);
+    String settings;
+    if (auto proc = m_audio->getProcessor(idx)) {
+        proc->getStateInformation(settings);
+    } else {
+        logln("error: failed to read plugin settings: invalid index " << idx);
+    }
+    if (GetPluginSettingsIfChanged::getHash(settings) == jsonGetValue(jmsg, "hash", (uint64)0)) {
+        settings.clear();
     }
     Message<PluginSettings> ret(this);
     PLD(ret).setString(settings);

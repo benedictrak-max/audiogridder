@@ -80,12 +80,13 @@ struct MessageHelper {
 
 bool send(StreamingSocket* socket, const char* data, int size, MessageHelper::Error* e = nullptr,
           Meter* metric = nullptr);
+// idleTimeout: the timeout applies to the time without receiving anything instead of the whole transfer
 bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds = 0, MessageHelper::Error* e = nullptr,
-          Meter* metric = nullptr);
+          Meter* metric = nullptr, bool idleTimeout = false);
 
 // Send without touching the read lock of the socket, so that another thread can read from it at the same time
 bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::function<bool()> abortFn,
-                      MessageHelper::Error* e = nullptr, Meter* metric = nullptr);
+                      MessageHelper::Error* e = nullptr, Meter* metric = nullptr, int timeoutMilliseconds = 1000);
 
 // Prepare a connected socket for having several audio blocks in flight
 void setupAudioSocket(StreamingSocket* socket);
@@ -165,7 +166,9 @@ struct HandshakeResponse {
     uint32 unused5;
     uint32 unused6;
 
-    enum FLAGS : uint32 { SANDBOX_ENABLED = 1, LOCAL_MODE = 2, SKIP_SILENT = 4 };
+    // ASK_SETTINGS: the server asks for the settings of a plugin, if it does not have them in memory anymore, and it
+    // supports GetPluginSettingsIfChanged
+    enum FLAGS : uint32 { SANDBOX_ENABLED = 1, LOCAL_MODE = 2, SKIP_SILENT = 4, ASK_SETTINGS = 8 };
     void setFlag(uint32 f) { flags |= f; }
     bool isFlag(uint32 f) { return (flags & f) == f; }
 };
@@ -864,6 +867,31 @@ class GetPluginSettings : public NumberPayload {
     GetPluginSettings() : NumberPayload(Type) {}
 };
 
+// Like GetPluginSettings, but the server replies with an empty string, if the settings match the hash. Only for servers
+// with HandshakeResponse::ASK_SETTINGS.
+class GetPluginSettingsIfChanged : public JsonPayload {
+  public:
+    static constexpr int Type = 79;
+    GetPluginSettingsIfChanged() : JsonPayload(Type) {}
+
+    static uint64 getHash(const String& settings) {
+        auto* p = settings.toRawUTF8();
+        auto len = strlen(p);
+        uint64 h = 14695981039346656037ull ^ (uint64)len;
+        size_t i = 0;
+        for (; i + 8 <= len; i += 8) {
+            uint64 v;
+            memcpy(&v, p + i, 8);
+            h = (h ^ v) * 1099511628211ull;
+            h ^= h >> 29;
+        }
+        for (; i < len; i++) {
+            h = (h ^ (uint8)p[i]) * 1099511628211ull;
+        }
+        return h;
+    }
+};
+
 class SetPluginSettings : public NumberPayload {
   public:
     static constexpr int Type = 71;
@@ -1024,7 +1052,14 @@ class Message : public LogTagDelegate {
         if (nullptr != socket && socket->isConnected()) {
             Header hdr;
             success = true;
-            int ret = socket->waitUntilReady(true, timeoutMilliseconds);
+            int ret = 0;
+            for (int left = timeoutMilliseconds;;) {
+                ret = socket->waitUntilReady(true, jlimit(0, 100, left));
+                left -= 100;
+                if (ret != 0 || left <= 0 || Thread::currentThreadShouldExit()) {
+                    break;
+                }
+            }
             if (ret > 0) {
                 if (e47::read(socket, &hdr, sizeof(hdr), 2000, e, m_bytesIn.get())) {
                     auto t = T::Type;
@@ -1048,7 +1083,7 @@ class Message : public LogTagDelegate {
                                 if (payload.getSize() != hdr.size) {
                                     payload.setSize(hdr.size);
                                 }
-                                if (!e47::read(socket, payload.getData(), hdr.size, 2000, e, m_bytesIn.get())) {
+                                if (!e47::read(socket, payload.getData(), hdr.size, 5000, e, m_bytesIn.get(), true)) {
                                     success = false;
                                     MessageHelper::seterr(e, MessageHelper::E_DATA, "failed to read message body");
                                     traceln("read of message body failed");

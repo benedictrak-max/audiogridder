@@ -223,9 +223,9 @@ void AudioWorker::clear() {
 }
 
 bool AudioWorker::addPlugin(const String& id, const String& settings, const String& layout, uint64 monoChannels,
-                            String& err, bool keepState) {
+                            String& err, bool keepState, bool* needSettings) {
     traceScope();
-    return m_chain->addPluginProcessor(id, settings, layout, monoChannels, err, keepState);
+    return m_chain->addPluginProcessor(id, settings, layout, monoChannels, err, keepState, needSettings);
 }
 
 void AudioWorker::delPlugin(int idx) {

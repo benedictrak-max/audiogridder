@@ -27,49 +27,19 @@
 namespace e47 {
 
 bool send(StreamingSocket* socket, const char* data, int size, MessageHelper::Error* e, Meter* metric) {
-    setLogTagStatic("send");
-    traceScope();
+    // Never block without a limit: the other side might have stopped reading in the middle of a large message, while
+    // the caller holds locks that the UI of the DAW is waiting for.
+#ifdef JUCE_WINDOWS
     if (nullptr != socket && socket->isConnected()) {
-        int toWrite = size;
-        int offset = 0;
-        int maxTries = 10;
-        do {
-            int ret = socket->waitUntilReady(false, 100);
-            if (ret < 0) {
-                MessageHelper::seterr(e, MessageHelper::E_SYSCALL);
-                traceln("waitUntilReady failed: E_SYSCALL");
-                return false;  // error
-            } else if (ret > 0) {
-                int len = socket->write(data + offset, toWrite);
-                if (len < 0) {
-                    MessageHelper::seterr(e, MessageHelper::E_SYSCALL);
-                    traceln("write failed: E_SYSCALL");
-                    return false;
-                }
-                offset += len;
-                toWrite -= len;
-            } else {
-                maxTries--;
-            }
-        } while (toWrite > 0 && maxTries > 0);
-        if (toWrite > 0) {
-            MessageHelper::seterr(e, MessageHelper::E_TIMEOUT);
-            traceln("failed: E_TIMEOUT");
-            return false;
-        }
-        if (nullptr != metric) {
-            metric->increment((uint32)size);
-        }
-        return true;
-    } else {
-        MessageHelper::seterr(e, MessageHelper::E_STATE);
-        traceln("failed: E_STATE");
-        return false;
+        setNonBlocking(socket->getRawSocketHandle());
     }
+#endif
+    return sendWhileReading(
+        socket, data, size, [] { return Thread::currentThreadShouldExit(); }, e, metric, 10000);
 }
 
 bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds, MessageHelper::Error* e,
-          Meter* metric) {
+          Meter* metric, bool idleTimeout) {
     setLogTagStatic("read");
     traceScope();
     if (timeoutMilliseconds == 0) {
@@ -111,7 +81,15 @@ bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds
                 traceln("failed: E_DATA");
                 return false;
             }
-            toRead -= len;
+            if (len > 0) {
+                toRead -= len;
+                if (idleTimeout) {
+                    until = Time::getMillisecondCounterHiRes() + timeoutMilliseconds;
+                }
+            }
+        } else if (Thread::currentThreadShouldExit()) {
+            MessageHelper::seterr(e, MessageHelper::E_STATE, "thread should exit");
+            return false;
         }
         now = Time::getMillisecondCounterHiRes();
     }
@@ -128,13 +106,14 @@ bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds
 }
 
 bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::function<bool()> abortFn,
-                      MessageHelper::Error* e, Meter* metric) {
+                      MessageHelper::Error* e, Meter* metric, int timeoutMilliseconds) {
     setLogTagStatic("send");
     traceScope();
     int offset = 0;
-    int maxTries = 10;
+    const int tries = jmax(1, timeoutMilliseconds / 100);
+    int maxTries = tries;
     while (offset < size) {
-        if (nullptr == socket || !socket->isConnected() || (nullptr != abortFn && abortFn())) {
+        if (nullptr == socket || !socket->isConnected()) {
             MessageHelper::seterr(e, MessageHelper::E_STATE);
             return false;
         }
@@ -157,16 +136,22 @@ bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::
             return false;
         }
         if (ret == 0) {
+            if (nullptr != abortFn && abortFn()) {
+                MessageHelper::seterr(e, MessageHelper::E_STATE);
+                return false;
+            }
             if (--maxTries == 0) {
                 MessageHelper::seterr(e, MessageHelper::E_TIMEOUT);
                 return false;
             }
             continue;
         }
-#if defined(MSG_NOSIGNAL)
-        const int flags = MSG_NOSIGNAL;
-#else
+#if defined(JUCE_WINDOWS)
         const int flags = 0;
+#elif defined(MSG_NOSIGNAL)
+        const int flags = MSG_NOSIGNAL | MSG_DONTWAIT;
+#else
+        const int flags = MSG_DONTWAIT;
 #endif
 #ifdef JUCE_WINDOWS
         auto len = (int)::send((SOCKET)handle, data + offset, size - offset, flags);
@@ -185,7 +170,7 @@ bool sendWhileReading(StreamingSocket* socket, const char* data, int size, std::
             }
         } else {
             offset += len;
-            maxTries = 10;
+            maxTries = tries;
         }
     }
     if (nullptr != metric) {

@@ -75,8 +75,9 @@ class ProcessorChain : public AudioProcessor, public LogTagDelegate {
     void setStateInformation(const void* /* data */, int /* sizeInBytes */) override {}
 
     bool initPluginInstance(Processor* proc, const String& layout, String& err);
+    // needSettings: if set, don't load the plugin again without its settings, tell the caller to get them instead
     bool addPluginProcessor(const String& id, const String& settings, const String& layout, uint64 monoChannels,
-                            String& err, bool keepState = false);
+                            String& err, bool keepState = false, bool* needSettings = nullptr);
 
     // The client is gone but the plugins stay in memory: stop all notes and let go of everything that belongs to the
     // connection.

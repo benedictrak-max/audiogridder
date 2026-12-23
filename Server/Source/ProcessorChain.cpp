@@ -243,7 +243,7 @@ bool ProcessorChain::initPluginInstance(Processor* proc, const String& layout, S
 }
 
 bool ProcessorChain::addPluginProcessor(const String& id, const String& settings, const String& layout,
-                                        uint64 monoChannels, String& err, bool keepState) {
+                                        uint64 monoChannels, String& err, bool keepState, bool* needSettings) {
     traceScope();
 
     // Without settings the client wants a new plugin instance, not what we have in memory
@@ -270,6 +270,12 @@ bool ProcessorChain::addPluginProcessor(const String& id, const String& settings
             kept->unload();
             err.clear();
         }
+    }
+
+    if (nullptr != needSettings) {
+        logln("asking the client for the settings");
+        *needSettings = true;
+        return false;
     }
 
     bool success = false;
