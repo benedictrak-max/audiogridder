@@ -1042,7 +1042,7 @@ bool PluginProcessor::setState(const json& j) {
 #if JucePlugin_IsSynth
         bool isOldDefault = channels == 1 || channels == 3;
 #elif !JucePlugin_IsMidiEffect
-        bool isOldDefault = channels == std::numeric_limits<uint64>::max();
+        bool isOldDefault = channels == (std::numeric_limits<uint64>::max)();
 #else
         bool isOldDefault = false;
 #endif
