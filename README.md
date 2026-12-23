@@ -12,8 +12,10 @@ orchestral libraries on a Windows PC.
 
 **Logic Pro**
 - "AGridder (inst)" shows up in Logic 13 and passes the Audio Unit validation.
-- Multi-output instruments work without activating every channel by hand
-  ([#1191](https://github.com/apohl79/audiogridder/discussions/1191)). One click limits it to the outputs you use.
+- Multi-output instruments work in Logic, and the outputs you pick are remembered
+  ([#1191](https://github.com/apohl79/audiogridder/discussions/1191)). New tracks start with one stereo pair, one click
+  gives you more.
+- Tracks can be switched off, deleted or frozen in big projects without Logic hanging.
 - Network discovery no longer uses a full CPU core when the DAW has more than about 1000 files open.
 
 **Freezes**
