@@ -492,6 +492,43 @@ inline String jsonGetValue(const json& cfg, const String& name, const String& de
 
 void windowToFront(juce::Component* c);
 
+// Removes the logs and traces that crashed or killed processes have left behind. Never touches any other file type. Files
+// that have been written within the last hour are kept, they might be in use.
+inline void cleanOldLogs(const File& dir, int daysToKeep, int64 maxBytes) {
+    setLogTagStatic("utils");
+    if (!dir.isDirectory()) {
+        return;
+    }
+    struct Entry {
+        File file;
+        int64 time, size;
+    };
+    std::vector<Entry> files;
+    for (auto& f : dir.findChildFiles(File::findFiles, false, "*.log;*.trace")) {
+        if (!f.isSymbolicLink() && f.hasFileExtension("log;trace")) {
+            files.push_back({f, f.getLastModificationTime().toMilliseconds(), f.getSize()});
+        }
+    }
+    // newest first
+    std::sort(files.begin(), files.end(), [](const Entry& a, const Entry& b) { return a.time > b.time; });
+    auto now = Time::currentTimeMillis();
+    int64 total = 0, freed = 0;
+    int count = 0;
+    for (auto& e : files) {
+        total += e.size;
+        bool old = now - e.time > (int64)daysToKeep * 24 * 3600 * 1000;
+        bool tooMuch = total > maxBytes && now - e.time > 3600 * 1000;
+        if ((old || tooMuch) && e.file.deleteFile()) {
+            total -= e.size;
+            freed += e.size;
+            count++;
+        }
+    }
+    if (count > 0) {
+        logln("removed " << count << " old log files (" << freed / 1000000 << " MB) from " << dir.getFullPathName());
+    }
+}
+
 inline void cleanDirectory(const String& path, const String& filePrefix, const String& fileExtension,
                            int filesToKeep = 5) {
     setLogTagStatic("utils");

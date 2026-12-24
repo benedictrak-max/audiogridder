@@ -164,6 +164,15 @@ void App::initialise(const String& commandLineParameters) {
             m_server = std::make_shared<Server>(opts);
             m_server->initialize();
             m_server->startThread();
+            {
+                // Sandboxes remove their logs when they end, but not if they crash or get killed
+                auto logs = Logger::getLogFile().getParentDirectory().getParentDirectory();
+                Thread::launch([logs] {
+                    for (auto* name : {"Sandbox-Chain", "Sandbox-Plugin", "Scan"}) {
+                        cleanOldLogs(logs.getChildFile(name), 7, 200 * 1000 * 1000);
+                    }
+                });
+            }
             break;
         }
         case SANDBOX_CHAIN: {

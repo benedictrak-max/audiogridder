@@ -36,6 +36,9 @@ orchestral libraries on a Windows PC.
 - Reconnecting no longer blocks the audio thread of the DAW.
 - Streaming the plugin window takes less bandwidth and CPU time.
 
+**Disk space**
+- The server removes logs that crashed instruments have left behind, and writes far less when many tracks are late.
+
 **Keep samples loaded**
 - Close a project and open it again: the instruments are still in the memory of the server and reconnect within seconds.
   They get unloaded after 2 hours, or if memory runs low. This needs Sandbox Mode "Chain Isolation" on the server, which is the
