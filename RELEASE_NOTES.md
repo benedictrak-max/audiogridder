@@ -25,11 +25,11 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Reconnecting no longer blocks the audio of the DAW
 - Silent outputs are not sent over the network
 - Plugin windows need less bandwidth and CPU time
-- The monitor window no longer uses a full CPU core with many tracks (new in 1.2.0-7)
-- Network discovery no longer uses a full CPU core in big projects
+- The monitor window needs less CPU time with many tracks
+- Searching for servers no longer uses a full CPU core, on a Mac even two (new in 1.2.0-8)
 
 **Disk space**
-- Far smaller logs with many tracks, and the server removes what crashed instruments have left behind (new in 1.2.0-7)
+- Far smaller logs with many tracks, and the server removes what crashed instruments have left behind
 
 **Keep samples loaded**
 - Close a project and open it again: the instruments are still loaded on the server

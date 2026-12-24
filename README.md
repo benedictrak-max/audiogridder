@@ -20,7 +20,7 @@ orchestral libraries on a Windows PC.
 - Saving big projects is faster: the state of an instrument is only sent over the network if it has changed.
 - Plugin automation is in time when you bounce or freeze.
 - The transfer mode "Only when MIDI is playing" no longer loses controllers (such as the mod wheel) before the first note.
-- Network discovery no longer uses a full CPU core when the DAW has more than about 1000 files open.
+- Searching for servers no longer uses a full CPU core. On a Mac it was even two, one in the DAW and one in the monitor app.
 
 **Freezes**
 - Instruments that print log messages (such as Kontakt 8) no longer freeze after a few instrument changes.
@@ -36,7 +36,7 @@ orchestral libraries on a Windows PC.
 - Silent outputs are not sent over the network.
 - Reconnecting no longer blocks the audio thread of the DAW.
 - Streaming the plugin window takes less bandwidth and CPU time.
-- The monitor window no longer uses a full CPU core with many tracks.
+- The monitor window needs less CPU time with many tracks.
 
 **Disk space**
 - Far smaller logs with many tracks, and the server removes what crashed instruments have left behind.

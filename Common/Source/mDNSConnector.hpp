@@ -11,6 +11,7 @@
 #define mDNSConnector_hpp
 
 #include <JuceHeader.h>
+#include <set>
 #include "Utils.hpp"
 #include "mDNS.hpp"
 
@@ -52,6 +53,11 @@ class mDNSConnector : public LogTagDelegate {
     bool m_hasIPv6;
     uint32_t m_addr4;
     uint8_t m_addr6[16];
+    // Sockets that have been reported as readable without being readable. This happens on macOS all the time and must not
+    // end in a busy loop. They are not used for waiting anymore, but tried each time.
+    std::set<int> m_unreliable;
+    int m_emptyReads = 0;
+
     void* m_buffer;
     size_t m_bufferSize = 2048;
 

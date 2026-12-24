@@ -251,6 +251,7 @@ void mDNSConnector::sendQuery(const String& service) {
             }
 #endif
             mdns_socket_close(sock);
+            m_unreliable.erase(sock);
             m_sockets.remove(i);
             logln("remaining sockets: " << m_sockets.size());
         } else {
@@ -290,7 +291,12 @@ void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback,
     // files. On macOS it fails immediately in this case, which ends in a busy loop.
     std::vector<pollfd> fds;
     for (int sock : m_sockets) {
-        fds.push_back({sock, POLLIN, 0});
+        if (m_unreliable.count(sock) == 0) {
+            fds.push_back({sock, POLLIN, 0});
+        }
+    }
+    if (fds.empty()) {
+        failed = true;
     }
     if (!failed) {
         failed = poll(fds.data(), (nfds_t)fds.size(), WAIT_MS) < 0;
@@ -304,20 +310,43 @@ void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback,
             }
         }
     }
+    for (int sock : m_unreliable) {
+        ready.add(sock);
+    }
+    for (int i = 0; i < ready.size();) {
+        char c;
+        if (recv(ready[i], &c, 1, MSG_PEEK) < 0) {
+            int e = errno;
+            if (m_unreliable.insert(ready[i]).second) {
+                logln("socket " << ready[i] << " is reported as readable, but it is not: errno=" << e);
+            }
+            ready.remove(i);
+        } else {
+            i++;
+        }
+    }
 #endif
 
+    size_t records = 0;
     for (int sock : ready) {
         switch (type) {
             case SERVICE:
-                mdns_socket_listen(sock, m_buffer, m_bufferSize, callback, userData);
+                records += mdns_socket_listen(sock, m_buffer, m_bufferSize, callback, userData);
                 break;
             case QUERY:
-                mdns_query_recv(sock, m_buffer, m_bufferSize, callback, userData, 0);
+                records += mdns_query_recv(sock, m_buffer, m_bufferSize, callback, userData, 0);
                 break;
         }
     }
 
-    if (failed && ready.isEmpty()) {
+    // Whatever happens above, never loop at full speed without getting something useful
+    if (records > 0 || ready.isEmpty()) {
+        m_emptyReads = 0;
+    } else if (++m_emptyReads > 50) {
+        failed = true;
+    }
+
+    if (failed) {
         Thread::sleep(WAIT_MS);
     }
 }
@@ -328,6 +357,7 @@ void mDNSConnector::close() {
         mdns_socket_close(sock);
     }
     m_sockets.clear();
+    m_unreliable.clear();
 }
 
 String mDNSConnector::getHostName() {
