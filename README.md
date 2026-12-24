@@ -8,7 +8,7 @@ from Logic on a MacBook Air M3.
 AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
 orchestral libraries on a Windows PC.
 
-**[Download 1.2.0-12](../../releases/tag/community-1.2.0-12)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [VST2](#what-about-vst2) · [Problems](#problems)
+**[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [VST2](#what-about-vst2) · [Problems](#problems)
 
 ## What is different
 
@@ -57,21 +57,40 @@ The new plugin works with the original 1.2.0 server and the other way round. You
 
 ## Install
 
-| | |
-|---|---|
-| Computer that runs the instruments (Windows, 64 bit) | `AudioGridderServer_..._Windows.exe` |
-| Mac with your DAW (Apple silicon) | `AudioGridderPlugin_..._macOS-AppleSilicon.pkg` |
-| Windows PC with your DAW (untested) | `AudioGridderPlugin_..._Windows.exe` |
+**On the computer that runs the instruments, install the server:**
+
+| | File | Status |
+|---|---|---|
+| Windows, 64 bit | `AudioGridderServer_..._Windows.exe` | **Tested, works** |
+| Mac, Apple silicon | `AudioGridderServer_..._macOS-AppleSilicon.pkg` | Not tested yet |
+| Mac, Intel (macOS 10.13 or newer) | `AudioGridderServer_..._macOS-Intel.pkg` | Not tested yet |
+
+**On the computer with your DAW, install the plugin:**
+
+| | File | Status |
+|---|---|---|
+| Mac, Apple silicon | `AudioGridderPlugin_..._macOS-AppleSilicon.pkg` | **Tested, works** |
+| Mac, Intel (macOS 10.13 or newer) | `AudioGridderPlugin_..._macOS-Intel.pkg` | Not tested yet |
+| Windows, 64 bit | `AudioGridderPlugin_..._Windows.exe` | Not tested yet |
+| Linux, 64 bit x86 (Mint 21, Ubuntu 22.04, Debian 12 or newer) | `AudioGridderPlugin_..._Linux-x86_64.tar.gz` | Not tested yet |
+
+*Tested* means one real setup: Logic Pro 13 on a MacBook Air M3 with a Windows 11 PC. *Not tested yet* means that it builds and
+passes automatic checks, but nobody has made music with it so far. If you try one of these, please
+[tell me how it went](../../issues), also if it just works.
 
 1. Quit your DAW and the AudioGridder server. The installers replace version 1.2.0 of the same component.
 2. The files are **not signed** with a paid developer certificate, so your computer warns you.
    macOS: try to open the file once, then System Settings > Privacy & Security > "Open Anyway".
    Windows: "More info" > "Run anyway". GitHub shows the SHA-256 checksum next to each file of a release.
 3. Logic: restart the Mac, then rescan "AGridder (inst)" in the Plug-in Manager.
+4. Mac server: macOS asks for the permissions *Accessibility* and *Screen Recording*. Without them you can't see and control the
+   plugin windows. Allow both, then quit the server and start it again. You have to do this after every update.
+5. Linux: unpack the archive and run `./install.sh` in its folder, without sudo. Then rescan the VST3 plugins in your DAW.
+   `./install.sh --uninstall` removes it.
 
 To go back, install the original from [audiogridder.com](https://audiogridder.com).
 
-Not included: VST2 and AAX, Intel Macs, the macOS and Linux servers. The server loads VST3 plugins only.
+Not included: VST2 and AAX, and a server for Linux. The server loads VST3 plugins, on a Mac also Audio Units.
 
 ## What about VST2?
 
@@ -87,16 +106,11 @@ fixes that are part of the server.
 ## Problems
 
 Please open an [issue](../../issues) here, not in the original project. Add your DAW, both operating systems, the plugin
-you loaded and the logs (macOS `~/Library/Logs/AudioGridder`, Windows `%APPDATA%\AudioGridder`). Logs contain the names of
+you loaded and the logs (macOS `~/Library/Logs/AudioGridder`, Windows `%APPDATA%\AudioGridder`, Linux `~/.audiogridder/log`). Logs contain the names of
 your computers and plugins.
 
 **Dropouts?** Use a cable, not Wi-Fi, and set the buffer to 8-12 blocks. If the log on the DAW side says "read queue empty" again
 and again, packets get lost: check network drivers, cables and switches first.
-
-## Want a Mac server or Linux?
-
-Not available yet. If you'd really use one, [open an issue](https://github.com/benedictrak-max/audiogridder/issues) and tell
-me your setup. If there's interest, maybe I'll look into it, and kindly ask Claude to look into it with me.
 
 ## Build it yourself
 

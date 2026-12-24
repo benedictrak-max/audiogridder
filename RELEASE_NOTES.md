@@ -1,18 +1,36 @@
 **Unofficial community build** of AudioGridder 1.2.0. For Logic Pro 13, Kontakt 8 and less than perfect networks.
 
-### Which file do I need?
-- **PC that runs the instruments:** `AudioGridderServer_..._Windows.exe`
-- **Mac with your DAW** (Apple silicon): `AudioGridderPlugin_..._macOS-AppleSilicon.pkg`
-- **Windows PC with your DAW:** `AudioGridderPlugin_..._Windows.exe` (**untested**, feedback is welcome)
+### New in 1.2.0-13
+Now also for **Linux** (plugin), **Intel Macs** (plugin and server) and with a **Mac server**. The Windows server and the
+plugin for Apple silicon work the same as in 1.2.0-12. If you only use these two, you don't need to update.
 
-The files are not signed. macOS: System Settings > Privacy & Security > "Open Anyway". Windows: "More info" > "Run anyway".
+### Which file do I need?
+**Computer that runs the instruments:** the server
+- Windows: `AudioGridderServer_..._Windows.exe` (**tested, works**)
+- Mac, Apple silicon: `AudioGridderServer_..._macOS-AppleSilicon.pkg` (not tested yet)
+- Mac, Intel: `AudioGridderServer_..._macOS-Intel.pkg` (not tested yet)
+
+**Computer with your DAW:** the plugin
+- Mac, Apple silicon: `AudioGridderPlugin_..._macOS-AppleSilicon.pkg` (**tested, works**)
+- Mac, Intel: `AudioGridderPlugin_..._macOS-Intel.pkg` (not tested yet)
+- Windows: `AudioGridderPlugin_..._Windows.exe` (not tested yet)
+- Linux: `AudioGridderPlugin_..._Linux-x86_64.tar.gz` (not tested yet)
+
+"Not tested yet" means that it builds and passes automatic checks, but nobody has made music with it so far. If you try one of
+these, please [tell me how it went](https://github.com/benedictrak-max/audiogridder/issues), also if it just works.
+
+### Install
+- The files are not signed. macOS: System Settings > Privacy & Security > "Open Anyway". Windows: "More info" > "Run anyway".
+- Mac server: allow *Accessibility* and *Screen Recording* when macOS asks, then quit the server and start it again.
+- Linux (Mint 21, Ubuntu 22.04, Debian 12 or newer): unpack it and run `./install.sh` without sudo.
+- Intel Macs need macOS 10.13 or newer.
 
 ### What is new compared to the official 1.2.0
 **Logic Pro**
 - Works in Logic Pro 13, multi-output included
 - New multi-output instruments start with one stereo pair, pick more in the output menu
 - Tracks can be switched off, deleted or frozen in big projects without Logic hanging
-- Big projects with multi-output instruments open much faster, about 0.6 seconds less per track (new in 1.2.0-12)
+- Big projects with multi-output instruments open much faster, about 0.6 seconds less per track
 - Saving big projects is faster
 - Plugin automation is in time when you bounce or freeze
 
@@ -20,8 +38,8 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Kontakt 8 no longer freezes when you change instruments
 - No more tracks that stay silent when many of them connect at the same time
 - Instruments that hang are ended and reloaded, and the plugin reconnects by itself
-- After a restart of the server all tracks come back, also in big projects where loading takes minutes (new in 1.2.0-12)
-- Quitting and restarting the server is faster with many tracks and can no longer get stuck (new in 1.2.0-12)
+- After a restart of the server all tracks come back, also in big projects where loading takes minutes
+- Quitting and restarting the server is faster with many tracks and can no longer get stuck
 
 **Dropouts and speed**
 - A lost network packet no longer causes a 200-350 ms dropout
@@ -46,12 +64,8 @@ with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same
 
 ### Please note
 - This is a young test version, used on one setup so far. Save your projects under a new name before you use it.
-- The plugin comes as AU and VST3 (Mac) and VST3 (Windows), no VST2 and AAX. No Intel Macs, no server for macOS and Linux.
+- The plugin comes as AU and VST3 (Mac) and VST3 (Windows, Linux), no VST2 and AAX. There is no server for Linux.
 - To go back, install the original from https://audiogridder.com.
-
-### Want a Mac server or Linux?
-Not available yet. If you'd really use one, [open an issue](https://github.com/benedictrak-max/audiogridder/issues) and tell
-me your setup. If there's interest, maybe I'll look into it, and kindly ask Claude to look into it with me.
 
 All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together
 with Claude (by Anthropic), two of them come from or were found by MistaMin.
