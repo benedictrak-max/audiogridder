@@ -18,6 +18,8 @@ orchestral libraries on a Windows PC.
   ([#1191](https://github.com/apohl79/audiogridder/discussions/1191)). New tracks start with one stereo pair, one click
   gives you more.
 - Tracks can be switched off, deleted or frozen in big projects without Logic hanging.
+- Big projects with multi-output instruments open much faster. A bug in JUCE made Logic wait for about 0.6 seconds per track
+  (fixed in newer versions of JUCE).
 - Saving big projects is faster: the state of an instrument is only sent over the network if it has changed.
 - Plugin automation is in time when you bounce or freeze.
 - The transfer mode "Only when MIDI is playing" no longer loses controllers (such as the mod wheel) before the first note.
