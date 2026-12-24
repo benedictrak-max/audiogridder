@@ -3,7 +3,7 @@
 ### Which file do I need?
 - **PC that runs the instruments:** `AudioGridderServer_..._Windows.exe`
 - **Mac with your DAW** (Apple silicon): `AudioGridderPlugin_..._macOS-AppleSilicon.pkg`
-- **Windows PC with your DAW:** `AudioGridderPlugin_..._Windows.exe`
+- **Windows PC with your DAW:** `AudioGridderPlugin_..._Windows.exe` (**untested**, feedback is welcome)
 
 The files are not signed. macOS: System Settings > Privacy & Security > "Open Anyway". Windows: "More info" > "Run anyway".
 
