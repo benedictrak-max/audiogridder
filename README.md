@@ -69,6 +69,12 @@ GitHub builds the installers, see [build.yml](.github/workflows/build.yml). Fork
 the result from the Actions tab. The prebuilt libraries come from
 [audiogridder-deps](https://github.com/apohl79/audiogridder-deps).
 
+## If it works with a few tracks but not with many
+
+Check the network first. Each stereo track that plays needs about 3 Mbit/s, so **a single 100 Mbit switch, hub or cable
+between the two computers is full with about 30 tracks**, even if both computers show 1 Gbps. Use wired gigabit all the way.
+Also use *Chain Isolation* in the server settings, *Plugin Isolation* can't keep the samples loaded.
+
 ## Credits and licences
 
 AudioGridder is by [Andreas Pohl](https://github.com/apohl79/audiogridder) and its contributors. **If you like it, please

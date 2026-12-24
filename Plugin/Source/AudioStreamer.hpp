@@ -704,16 +704,30 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         m_readCv.notify_one();
     }
 
+    // This is the audio thread of the DAW: a problem should not get worse by writing hundreds of messages per second
+    static bool canWarn(uint32& last) {
+        auto now = Time::getMillisecondCounter();
+        if (last > 0 && now - last < 2000) {
+            return false;
+        }
+        last = jmax((uint32)1, now);
+        return true;
+    }
+
+    uint32 m_lastLowWarning = 0, m_lastEmptyWarning = 0;
+
     bool waitRead() {
         traceScope();
         if (m_queueSize > 0) {
             m_readQMeter.update(m_readQ.read_available());
             if (m_client->NUM_OF_BUFFERS > 1 && m_readQ.read_available() < (size_t)(m_client->NUM_OF_BUFFERS / 2) &&
                 m_readQ.read_available() > 0) {
-                logln("warning: " << getInstanceString() << ": input buffer below 50% (" << m_readQ.read_available()
-                                  << "/" << m_client->NUM_OF_BUFFERS << ")");
+                if (canWarn(m_lastLowWarning)) {
+                    logln("warning: " << getInstanceString() << ": input buffer below 50% (" << m_readQ.read_available()
+                                      << "/" << m_client->NUM_OF_BUFFERS << ")");
+                }
             } else if (m_readQ.read_available() == 0) {
-                if (m_client->NUM_OF_BUFFERS > 1) {
+                if (m_client->NUM_OF_BUFFERS > 1 && canWarn(m_lastEmptyWarning)) {
                     logln("warning: " << getInstanceString()
                                       << ": read queue empty, waiting for data, try to increase the buffer");
                 }

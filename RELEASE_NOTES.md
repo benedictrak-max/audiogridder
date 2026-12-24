@@ -15,6 +15,7 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Instruments that hang are cleaned up
 - Silent outputs are not sent over the network
 - Tracks can be switched off, deleted or frozen in big projects without Logic hanging
+- No more tracks that stay silent when many of them connect at the same time
 - Plugin automation is in time when you bounce or freeze
 - New multi-output instruments start with one stereo pair, pick more in the output menu
 - Network discovery no longer uses a full CPU core in big projects

@@ -1718,6 +1718,7 @@ bool Server::sendHandshakeResponse(StreamingSocket* sock, bool sandboxEnabled, i
     }
     resp.setFlag(HandshakeResponse::SKIP_SILENT);
     resp.setFlag(HandshakeResponse::ASK_SETTINGS);
+    resp.setFlag(HandshakeResponse::SOCKET_ROLES);
     if (m_screenLocalMode) {
         resp.setFlag(HandshakeResponse::LOCAL_MODE);
     }

@@ -396,6 +396,7 @@ void Client::init() {
             cfg.session = m_processor->getSession();
         }
         cfg.setFlag(HandshakeRequest::SKIP_SILENT);
+        cfg.setFlag(HandshakeRequest::SOCKET_ROLES);
         if (m_processor->getNoSrvPluginListFilter()) {
             cfg.setFlag(HandshakeRequest::NO_PLUGINLIST_FILTER);
         }
@@ -417,6 +418,7 @@ void Client::init() {
         m_srvLocalMode = resp.isFlag(HandshakeResponse::LOCAL_MODE);
         m_skipSilent = resp.isFlag(HandshakeResponse::SKIP_SILENT);
         m_askSettings = resp.isFlag(HandshakeResponse::ASK_SETTINGS);
+        bool roles = resp.isFlag(HandshakeResponse::SOCKET_ROLES);
         logln("server local mode is " << (int)m_srvLocalMode);
 
         File workerSocketPath;
@@ -436,11 +438,17 @@ void Client::init() {
             m_cmdOut.reset();
             return;
         }
+        if (roles) {
+            sendRole(m_cmdOut.get(), ROLE_CMD_IN);
+        }
 
         m_cmdIn = std::make_unique<StreamingSocket>();
         if (useUnixDomain ? !m_cmdIn->connect(workerSocketPath) : !m_cmdIn->connect(srvInfo.getHost(), resp.port)) {
             logln("failed to setup command receive connection");
             m_cmdIn.reset();
+        }
+        if (roles) {
+            sendRole(m_cmdIn.get(), ROLE_CMD_OUT);
         }
         logln("command connection established");
 
@@ -451,12 +459,18 @@ void Client::init() {
             delete audioSock;
             audioSock = nullptr;
         }
+        if (roles) {
+            sendRole(audioSock, ROLE_AUDIO);
+        }
 
         m_screenSocket = std::make_unique<StreamingSocket>();
         if (useUnixDomain ? !m_screenSocket->connect(workerSocketPath)
                           : !m_screenSocket->connect(srvInfo.getHost(), resp.port)) {
             logln("failed to setup screen connection");
             m_screenSocket.reset();
+        }
+        if (roles) {
+            sendRole(m_screenSocket.get(), ROLE_SCREEN);
         }
 
         if (nullptr != audioSock) {

@@ -80,7 +80,45 @@ void Worker::run() {
         logln("failed to set master socket non-blocking");
     }
 
-    m_cmdIn.reset(accept(m_masterSocket.get(), 5000));
+    bool wantsScreen = m_sandboxModeRuntime != Server::SANDBOX_PLUGIN;
+    std::unique_ptr<StreamingSocket> audioSock, screenSock;
+
+    if (m_cfg.isFlag(HandshakeRequest::SOCKET_ROLES)) {
+        // The connections can arrive in any order
+        for (int i = 0; i < 4; i++) {
+            std::unique_ptr<StreamingSocket> sock(accept(m_masterSocket.get(), i == 0 ? 5000 : 2000));
+            uint32 role = 0;
+            if (nullptr == sock || !e47::read(sock.get(), &role, sizeof(role), 2000)) {
+                break;
+            }
+            switch (role) {
+                case ROLE_CMD_IN:
+                    m_cmdIn = std::move(sock);
+                    break;
+                case ROLE_CMD_OUT:
+                    m_cmdOut = std::move(sock);
+                    break;
+                case ROLE_AUDIO:
+                    audioSock = std::move(sock);
+                    break;
+                case ROLE_SCREEN:
+                    screenSock = std::move(sock);
+                    break;
+                default:
+                    logln("connection with an unknown role " << (int64)role);
+            }
+        }
+    } else {
+        m_cmdIn.reset(accept(m_masterSocket.get(), 5000));
+        if (nullptr != m_cmdIn && m_cmdIn->isConnected()) {
+            m_cmdOut.reset(accept(m_masterSocket.get(), 2000));
+            audioSock.reset(accept(m_masterSocket.get(), 2000));
+            if (wantsScreen) {
+                screenSock.reset(accept(m_masterSocket.get(), 2000));
+            }
+        }
+    }
+
     if (nullptr != m_cmdIn && m_cmdIn->isConnected()) {
         logln("client connected " << m_cmdIn->getHostName());
         setKeepAlive(m_cmdIn.get());
@@ -90,19 +128,16 @@ void Worker::run() {
     }
 
     // command sending socket
-    m_cmdOut.reset(accept(m_masterSocket.get(), 2000));
-    if (nullptr == m_cmdIn || !m_cmdIn->isConnected()) {
+    if (nullptr == m_cmdOut || !m_cmdOut->isConnected()) {
         logln("failed to establish command connection");
+        m_cmdIn->close();
         return;
     }
     m_notifier.startThread();
 
-    std::unique_ptr<StreamingSocket> sock;
-
     // start audio processing
-    sock.reset(accept(m_masterSocket.get(), 2000));
-    if (nullptr != sock && sock->isConnected()) {
-        m_audio->init(std::move(sock), m_cfg, std::move(m_kept));
+    if (nullptr != audioSock && audioSock->isConnected()) {
+        m_audio->init(std::move(audioSock), m_cfg, std::move(m_kept));
         RealtimeOptions opts;
         opts.workDurationMs = (uint32)lround(m_cfg.samplesPerBlock / m_cfg.sampleRate * 1000) - 1;
         m_audio->startRealtimeThread(opts);
@@ -111,10 +146,9 @@ void Worker::run() {
     }
 
     // start screen capturing
-    if (m_sandboxModeRuntime != Server::SANDBOX_PLUGIN) {
-        sock.reset(accept(m_masterSocket.get(), 2000));
-        if (nullptr != sock && sock->isConnected()) {
-            m_screen->init(std::move(sock));
+    if (wantsScreen) {
+        if (nullptr != screenSock && screenSock->isConnected()) {
+            m_screen->init(std::move(screenSock));
             m_screen->startThread();
         } else {
             logln("failed to establish screen connection");

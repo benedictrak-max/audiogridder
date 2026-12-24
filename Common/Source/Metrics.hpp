@@ -372,10 +372,24 @@ class TimeTrace {
 
         void calcTotalMs() { total = durationTotal.update(); }
 
+        uint32 lastSummary = 0;
+        int skippedSummaries = 0;
+
         double summary(const LogTag* tag, const String& name, double treshold) {
             calcTotalMs();
             if (total > treshold) {
+                // If one is slow, usually many are: don't make it worse with writing thousands of lines per second
+                auto now = Time::getMillisecondCounter();
+                if (lastSummary > 0 && now - lastSummary < 5000) {
+                    skippedSummaries++;
+                    return total;
+                }
+                lastSummary = jmax((uint32)1, now);
                 setLogTagByRef(*tag);
+                if (skippedSummaries > 0) {
+                    logln(name << ": " << skippedSummaries << " more slow blocks in the meantime");
+                    skippedSummaries = 0;
+                }
                 logln(name << " took " << total << "ms (" << uuid.toDashedString() << ")");
 
                 std::vector<double> groupLevel;

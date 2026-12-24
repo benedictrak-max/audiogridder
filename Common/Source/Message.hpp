@@ -80,6 +80,13 @@ struct MessageHelper {
 
 bool send(StreamingSocket* socket, const char* data, int size, MessageHelper::Error* e = nullptr,
           Meter* metric = nullptr);
+// First bytes on each connection to a worker. The connections of a client don't have to arrive in the order they have been
+// opened in: when the last packet of opening the first one gets lost, the second one will be accepted first. Without the
+// roles both sides would wait for each other forever.
+enum SocketRole : uint32 { ROLE_CMD_IN = 0x41470001, ROLE_CMD_OUT, ROLE_AUDIO, ROLE_SCREEN };  // names as of the server
+
+bool sendRole(StreamingSocket* socket, SocketRole role);
+
 // idleTimeout: the timeout applies to the time without receiving anything instead of the whole transfer
 bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds = 0, MessageHelper::Error* e = nullptr,
           Meter* metric = nullptr, bool idleTimeout = false);
@@ -120,7 +127,8 @@ struct HandshakeRequest {
     // KEEP_LOADED: clientId is permanent (stored in the DAW project) and the server should keep the instruments in
     // memory after the client disconnects. Servers without support for it ignore the flag.
     // SKIP_SILENT: the client understands audio messages without the data of silent channels.
-    enum FLAGS : uint8 { NO_PLUGINLIST_FILTER = 1, KEEP_LOADED = 2, SKIP_SILENT = 4 };
+    // SOCKET_ROLES: the client tells the purpose of each worker connection, if the server supports it, see SocketRole.
+    enum FLAGS : uint8 { NO_PLUGINLIST_FILTER = 1, KEEP_LOADED = 2, SKIP_SILENT = 4, SOCKET_ROLES = 8 };
     void setFlag(uint8 f) { flags |= f; }
     bool isFlag(uint8 f) const { return (flags & f) == f; }
 
@@ -168,7 +176,8 @@ struct HandshakeResponse {
 
     // ASK_SETTINGS: the server asks for the settings of a plugin, if it does not have them in memory anymore, and it
     // supports GetPluginSettingsIfChanged
-    enum FLAGS : uint32 { SANDBOX_ENABLED = 1, LOCAL_MODE = 2, SKIP_SILENT = 4, ASK_SETTINGS = 8 };
+    // SOCKET_ROLES: the server expects a SocketRole on each worker connection of clients that support it
+    enum FLAGS : uint32 { SANDBOX_ENABLED = 1, LOCAL_MODE = 2, SKIP_SILENT = 4, ASK_SETTINGS = 8, SOCKET_ROLES = 16 };
     void setFlag(uint32 f) { flags |= f; }
     bool isFlag(uint32 f) { return (flags & f) == f; }
 };

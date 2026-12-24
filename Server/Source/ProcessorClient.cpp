@@ -127,7 +127,8 @@ bool ProcessorClient::startSandbox() {
             m_process.waitForProcessToFinish(-1);
         }
 
-        m_cfg.flags &= (uint8)~HandshakeRequest::SKIP_SILENT;  // this is between the DAW and the server only
+        // these are between the DAW and the server only
+        m_cfg.flags &= (uint8) ~(HandshakeRequest::SKIP_SILENT | HandshakeRequest::SOCKET_ROLES);
         auto cfgDump = m_cfg.toJson().dump();
         MemoryBlock config(cfgDump.c_str(), cfgDump.size());
 

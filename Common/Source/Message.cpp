@@ -244,6 +244,11 @@ bool setNonBlocking(int handle) noexcept {
 #endif
 }
 
+bool sendRole(StreamingSocket* socket, SocketRole role) {
+    uint32 r = role;
+    return send(socket, reinterpret_cast<const char*>(&r), sizeof(r));
+}
+
 StreamingSocket* accept(StreamingSocket* master, int timeoutMs, std::function<bool()> abortFn) {
     if (nullptr != master) {
         TimeStatistic::Timeout timeout(timeoutMs);
