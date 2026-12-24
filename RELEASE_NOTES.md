@@ -25,18 +25,18 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Reconnecting no longer blocks the audio of the DAW
 - Silent outputs are not sent over the network
 - Plugin windows need less bandwidth and CPU time
+- The monitor window no longer uses a full CPU core with many tracks (new in 1.2.0-7)
 - Network discovery no longer uses a full CPU core in big projects
 
 **Disk space**
-- The server removes logs that crashed instruments have left behind (new in 1.2.0-7), and writes far less when many tracks
-  are late
+- Far smaller logs with many tracks, and the server removes what crashed instruments have left behind (new in 1.2.0-7)
 
 **Keep samples loaded**
 - Close a project and open it again: the instruments are still loaded on the server
 
 ### Tested with
-Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: 35 stereo tracks with
-Kontakt 8 and Spitfire BBC Symphony Orchestra Discover.
+Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: **105 stereo tracks**
+with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6).
 
 **You need gigabit all the way.** 30 stereo tracks already fill a 100 Mbit switch, hub or cable.
 

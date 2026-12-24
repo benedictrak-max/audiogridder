@@ -255,11 +255,12 @@ void App::Connection::messageReceived(const MemoryBlock& message) {
             }
         }
         updateValue(status.loadedPluginsErr, jsonGetValue(msg.data, "loadedPluginsErr", String()));
-        updateValue(status.rqAvg, jsonGetValue(msg.data, "rqAvg", 0u));
-        updateValue(status.rq95th, jsonGetValue(msg.data, "rq95th", 0u));
+        status.rqAvg = jsonGetValue(msg.data, "rqAvg", 0u);
+        status.rq95th = jsonGetValue(msg.data, "rq95th", 0u);
         updateValue(status.readTimeout, jsonGetValue(msg.data, "readTimeout", 0));
-        updateValue(status.readErrors, jsonGetValue(msg.data, "readErrors", 0u));
+        status.readErrors = jsonGetValue(msg.data, "readErrors", 0u);
 
+        // rqAvg, rq95th, readErrors, perfStream and perfProcess change all the time, this is not a state change
         status.lastUpdated = Time::currentTimeMillis();
 
         if (!initialized) {

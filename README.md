@@ -2,6 +2,7 @@
 
 This is a fork of [AudioGridder](https://github.com/apohl79/audiogridder) 1.2.0 by Andreas Pohl. It is **not** an
 official release and not supported by him. It makes AudioGridder work with **Logic Pro 13** and fixes freezes and dropouts.
+Tested with 105 stereo tracks of Kontakt 8 and BBC Symphony Orchestra Discover on a MacBook Air M3.
 
 AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
 orchestral libraries on a Windows PC.
@@ -35,9 +36,10 @@ orchestral libraries on a Windows PC.
 - Silent outputs are not sent over the network.
 - Reconnecting no longer blocks the audio thread of the DAW.
 - Streaming the plugin window takes less bandwidth and CPU time.
+- The monitor window no longer uses a full CPU core with many tracks.
 
 **Disk space**
-- The server removes logs that crashed instruments have left behind, and writes far less when many tracks are late.
+- Far smaller logs with many tracks, and the server removes what crashed instruments have left behind.
 
 **Keep samples loaded**
 - Close a project and open it again: the instruments are still in the memory of the server and reconnect within seconds.
