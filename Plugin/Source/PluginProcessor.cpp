@@ -2086,12 +2086,13 @@ void PluginProcessor::TrayConnection::run() {
                     });
                     return;
                 }
-                sleepExitAware(2500);
+                wait(2500);
             }
         } else {
             sendStatus();
         }
-        sleepExitAware(750);
+        // wait() returns immediately when the thread gets stopped, and does not wake up all the time like sleepExitAware()
+        wait(750);
     }
     sendStop();
     disconnect();
