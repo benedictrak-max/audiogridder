@@ -64,7 +64,8 @@ with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same
 
 ### Please note
 - This is a young test version, used on one setup so far. Save your projects under a new name before you use it.
-- The plugin comes as AU and VST3 (Mac) and VST3 (Windows, Linux), no VST2 and AAX. There is no server for Linux.
+- The plugin comes as AU and VST3 (Mac) and VST3 (Windows, Linux), no VST2 and AAX.
+- There is no server for Linux, because it could only load plugins made for Linux. Kontakt, Spitfire and most other commercial instruments don't exist for Linux. With the Linux plugin you can use them from a Windows PC or a Mac instead.
 - To go back, install the original from https://audiogridder.com.
 
 All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together

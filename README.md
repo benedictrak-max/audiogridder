@@ -90,7 +90,11 @@ passes automatic checks, but nobody has made music with it so far. If you try on
 
 To go back, install the original from [audiogridder.com](https://audiogridder.com).
 
-Not included: VST2 and AAX, and a server for Linux. The server loads VST3 plugins, on a Mac also Audio Units.
+Not included: VST2 and AAX. The server loads VST3 plugins, on a Mac also Audio Units.
+
+**Why is there no server for Linux?** It could only load plugins that are made for Linux. Kontakt, the Spitfire libraries and
+most other commercial instruments don't exist for Linux, so there would be very little to run on it. The plugin is a different
+story: a DAW on Linux can use it to play all of them on a Windows PC or a Mac.
 
 ## What about VST2?
 
