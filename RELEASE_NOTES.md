@@ -26,7 +26,8 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Silent outputs are not sent over the network
 - Plugin windows need less bandwidth and CPU time
 - The monitor window needs less CPU time with many tracks
-- Searching for servers no longer uses a full CPU core, on a Mac even two (new in 1.2.0-8)
+- Searching for servers no longer uses a full CPU core, on a Mac even two (new in 1.2.0-8). On the MacBook Air below
+with 105 tracks: monitor app 93% -> 4%, plugins 174% -> 64% of a core
 
 **Disk space**
 - Far smaller logs with many tracks, and the server removes what crashed instruments have left behind
@@ -36,7 +37,7 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 
 ### Tested with
 Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: **105 stereo tracks**
-with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6).
+with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6 to 1.2.0-8).
 
 **You need gigabit all the way.** 30 stereo tracks already fill a 100 Mbit switch, hub or cable.
 
