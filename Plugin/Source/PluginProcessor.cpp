@@ -198,6 +198,9 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
             }
             m_loadedPluginsOk = allOk;
             m_stateOnServer = allOk ? m_stateCount : 0;
+            if (allOk) {
+                m_autoReconnects = 0;
+            }
         }
         m_client->setLoadedPluginsString(getLoadedPluginsString());
 
@@ -1197,7 +1200,12 @@ void PluginProcessor::updateSettingsFromServer(const char* caller, bool okOnly) 
 
 void PluginProcessor::autoRetry() {
     traceScope();
-    if (!m_loadedPluginsOk) {
+    if (m_client->serverWasGone()) {
+        // the server has been restarted, that's not the fault of the plugin
+        m_autoReconnects = 0;
+    }
+    // Without a connection the client tries it again anyway, don't waste an attempt
+    if (!m_loadedPluginsOk && m_client->isReadyLockFree()) {
         // retry if the sandbox failed to initialize, as when a session loads many plugins, we might see timeouts
         // occasionally
         if (m_autoReconnects < 3) {
@@ -1213,6 +1221,7 @@ void PluginProcessor::autoRetry() {
                             plug.error.startsWith("failed loading plugin") ||
                             plug.error.startsWith("failed to finish load: timeout before") ||
                             plug.error.startsWith("seems like the plugin") ||
+                            plug.error.startsWith("failed to read p") || plug.error == "client not ready" ||
                             plug.error == "failed to get result: E_TIMEOUT") {
                             reconnect = true;
                         } else {

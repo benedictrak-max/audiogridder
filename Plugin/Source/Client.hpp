@@ -182,9 +182,19 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     // Connected and all plugins of the chain are loaded on the server (or failed to). Until then the client thread is
     // busy with loading and other threads should neither wait for it nor ask the server for anything.
     bool isSynced() { return isReadyLockFree() && m_synced; }
+    // While the client thread loads the plugins (this can take minutes, if a server starts many of them at once) it holds
+    // the client lock. Everybody else has to stay away from the connection, or the UI of the DAW would hang.
+    bool canUseConnection() {
+        return isReadyLockFree() && (m_synced || Thread::getCurrentThreadId() == getThreadId());
+    }
     void init(int channelsIn, int channelsOut, int channelsSC, double rate, int samplesPerBlock, bool doublePrecission);
 
-    void reconnect() { m_needsReconnect = true; }
+    void reconnect() {
+        m_reconnectRequested = true;
+        m_needsReconnect = true;
+    }
+    // Returns true once after the server was not reachable
+    bool serverWasGone() { return m_serverWasGone.exchange(false); }
     uint32 getLastReadyTime() const { return m_lastReadyTime; }
     void unloadFromServer();  // Tell the server not to keep our plugins
     void close();
@@ -240,6 +250,10 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
 
     bool updatePluginList(bool sendRequest = false);
 
+    // Wait for the server to answer while it loads a plugin. Gives up if the connection is gone, the user wants to
+    // reconnect or the timeout is reached.
+    bool waitForLoadResult(uint32 timeoutMilliseconds, MessageHelper::Error* e);
+
     void updateCPULoad();
     float getCPULoad() const { return m_srvLoad; }
 
@@ -291,6 +305,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
 
     std::atomic_bool m_ready{false};
     std::atomic_bool m_synced{false};
+    std::atomic_bool m_reconnectRequested{false};
+    std::atomic_bool m_serverWasGone{false};
     std::atomic_bool m_error{false};
     std::atomic<uint32> m_lastReadyTime{0};
 

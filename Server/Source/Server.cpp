@@ -1198,6 +1198,23 @@ void Server::checkPort() {
 #endif
 }
 
+// True if the other side closed the connection. Only valid if everything that it has sent has been read.
+static bool isClosedByPeer(StreamingSocket* sock) {
+    if (sock->waitUntilReady(true, 0) != 1) {
+        return false;
+    }
+    char c;
+    auto len = recv(sock->getRawSocketHandle(), &c, 1, MSG_PEEK);
+    if (len < 0) {
+#ifdef JUCE_WINDOWS
+        return WSAGetLastError() != WSAEWOULDBLOCK;
+#else
+        return errno != EAGAIN && errno != EINTR;
+#endif
+    }
+    return len == 0;
+}
+
 void Server::runServer() {
     traceScope();
 
@@ -1291,9 +1308,8 @@ void Server::runServer() {
             }
             if (nullptr != clnt) {
                 HandshakeRequest cfg;
-                int len = clnt->read(&cfg, sizeof(cfg), true);
                 bool handshakeOk = true;
-                if (len > 0) {
+                if (e47::read(clnt, &cfg, sizeof(cfg), 5000)) {
                     if (cfg.version >= AG_PROTOCOL_VERSION) {
                         logln("new client " << clnt->getHostName());
                         logln("  version                   = " << cfg.version);
@@ -1340,6 +1356,13 @@ void Server::runServer() {
                         handshakeOk = false;
                     }
                 } else {
+                    handshakeOk = false;
+                }
+
+                if (handshakeOk && isClosedByPeer(clnt)) {
+                    // The client had to wait for too long and is trying it again with a new connection. Don't start a
+                    // process for a connection that nobody uses.
+                    logln("this client is gone already");
                     handshakeOk = false;
                 }
 

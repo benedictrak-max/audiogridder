@@ -114,6 +114,7 @@ void Client::run() {
         // Health check & reconnect
         if ((!isReady(LOAD_PLUGIN_TIMEOUT + 5000) || m_needsReconnect) && srvInfo.isValid() && !threadShouldExit()) {
             logln("(re)connecting...");
+            m_reconnectRequested = false;
             close();
             init();
             bool newState = m_ready;
@@ -408,7 +409,9 @@ void Client::init() {
 
         HandshakeResponse resp;
         MessageHelper::Error err;
-        if (!read(m_cmdOut.get(), &resp, sizeof(resp), LOAD_PLUGIN_TIMEOUT, &err)) {
+        // The server handles one client after the other, so with many of them this can take a while. Giving up early would
+        // only make it worse, as the server had to handle us again.
+        if (!read(m_cmdOut.get(), &resp, sizeof(resp), jmax(LOAD_PLUGIN_TIMEOUT.load(), 90000), &err)) {
             logln("handshake error: " << err.toString());
             m_cmdOut->close();
             return;
@@ -512,6 +515,7 @@ void Client::init() {
         m_ready = !m_needsReconnect;
     } else {
         logln("connection to server failed");
+        m_serverWasGone = true;
     }
 }
 
@@ -606,12 +610,35 @@ void Client::unloadFromServer() {
     }
 }
 
+bool Client::waitForLoadResult(uint32 timeoutMilliseconds, MessageHelper::Error* e) {
+    traceScope();
+    const auto start = Time::getMillisecondCounter();
+    while (true) {
+        int ret = m_cmdOut->waitUntilReady(true, 100);
+        if (ret > 0) {
+            return true;
+        } else if (ret < 0) {
+            MessageHelper::seterr(e, MessageHelper::E_SYSCALL);
+            return false;
+        }
+        const auto waited = Time::getMillisecondCounter() - start;
+        if (Thread::currentThreadShouldExit()) {
+            MessageHelper::seterr(e, MessageHelper::E_STATE, "thread should exit");
+            return false;
+        } else if (waited >= timeoutMilliseconds ||
+                   (m_reconnectRequested && waited >= (uint32)LOAD_PLUGIN_TIMEOUT.load())) {
+            MessageHelper::seterr(e, MessageHelper::E_TIMEOUT);
+            return false;
+        }
+    }
+}
+
 bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& params, bool& hasEditor,
                        bool& scDisabled, const String& settings, const String& layout, uint64 monoChannels,
                        String& err, bool keepState) {
     traceScope();
 
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         err = "client not ready";
         return false;
     };
@@ -634,11 +661,17 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
 
     LockByID lock(*this, ADDPLUGIN);
 
-    TimeStatistic::Timeout timeout(LOAD_PLUGIN_TIMEOUT);
+    // When a DAW opens a big project or the server restarts, all instances load at once and that can take minutes. Nobody waits
+    // for the client thread, so be patient there: reconnecting means to start over and slows down everybody else.
+    const bool patient = Thread::getCurrentThreadId() == getThreadId();
+    const int loadTimeout = patient ? jmax(LOAD_PLUGIN_TIMEOUT.load(), 300000) : LOAD_PLUGIN_TIMEOUT.load();
+
+    TimeStatistic::Timeout timeout(loadTimeout);
 
     if (msg.send(m_cmdOut.get())) {
         Message<AddPluginResult> msgResult(this);
-        if (!msgResult.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
+        if (!waitForLoadResult((uint32)timeout.getMillisecondsLeft(), &e) ||
+            !msgResult.read(m_cmdOut.get(), &e, LOAD_PLUGIN_TIMEOUT)) {
             err = "seems like the plugin crashed the server or did not load (" + e.toString() + ")";
             logln("error: " << err);
             return false;
@@ -655,8 +688,9 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
                 m_error = true;
                 return false;
             }
-            timeout = TimeStatistic::Timeout(LOAD_PLUGIN_TIMEOUT);
-            if (!msgResult.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
+            timeout = TimeStatistic::Timeout(loadTimeout);
+            if (!waitForLoadResult((uint32)timeout.getMillisecondsLeft(), &e) ||
+                !msgResult.read(m_cmdOut.get(), &e, LOAD_PLUGIN_TIMEOUT)) {
                 err = "seems like the plugin crashed the server or did not load (" + e.toString() + ")";
                 logln("error: " << err);
                 return false;
@@ -669,30 +703,19 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             return false;
         }
 
-        if (timeout.getMillisecondsLeft() == 0) {
-            err = "failed to finish load: timeout before getting presets";
-            logln(err);
-            return false;
-        }
-
         Message<Presets> msgPresets(this);
-        if (!msgPresets.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
+        if (!msgPresets.read(m_cmdOut.get(), &e, LOAD_PLUGIN_TIMEOUT)) {
             err = "failed to read presets: " + e.toString();
             logln(err);
             return false;
         }
         presets = StringArray::fromTokens(msgPresets.payload.getString(), "|", "");
-        if (timeout.getMillisecondsLeft() == 0) {
-            err = "failed to finish load: timeout before getting parameters";
-            logln(err);
-            return false;
-        }
 
         // Number Multi-Mono instances
         int pluginChannels = jresult["channelInstances"].get<int>();
 
         Message<Parameters> msgParams(this);
-        if (!msgParams.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
+        if (!msgParams.read(m_cmdOut.get(), &e, LOAD_PLUGIN_TIMEOUT)) {
             err = "failed to read parameters: " + e.toString();
             logln(err);
             return false;
@@ -733,7 +756,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
 
 void Client::delPlugin(int idx) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<DelPlugin> msg(this);
@@ -748,7 +771,7 @@ void Client::delPlugin(int idx) {
 
 void Client::editPlugin(int idx, int channel, int x, int y) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<EditPlugin> msg(this);
@@ -762,7 +785,7 @@ void Client::editPlugin(int idx, int channel, int x, int y) {
 
 void Client::hidePlugin() {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<HidePlugin> msg(this);
@@ -805,6 +828,9 @@ String Client::getPluginSettings(int idx, const String& knownSettings) {
 
 void Client::setPluginSettings(int idx, String settings) {
     traceScope();
+    if (!canUseConnection()) {
+        return;
+    }
     Message<SetPluginSettings> msg(this);
     PLD(msg).setNumber(idx);
     LockByID lock(*this, SETPLUGINSETTINGS);
@@ -822,7 +848,7 @@ void Client::setPluginSettings(int idx, String settings) {
 
 void Client::bypassPlugin(int idx) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<BypassPlugin> msg(this);
@@ -833,7 +859,7 @@ void Client::bypassPlugin(int idx) {
 
 void Client::unbypassPlugin(int idx) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<UnbypassPlugin> msg(this);
@@ -844,7 +870,7 @@ void Client::unbypassPlugin(int idx) {
 
 void Client::exchangePlugins(int idxA, int idxB) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<ExchangePlugins> msg(this);
@@ -857,7 +883,7 @@ void Client::exchangePlugins(int idxA, int idxB) {
 Array<ServerPlugin> Client::getRecents() {
     traceScope();
     Array<ServerPlugin> recents;
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return recents;
     };
     Message<RecentsList> msg(this);
@@ -881,7 +907,7 @@ Array<ServerPlugin> Client::getRecents() {
 
 void Client::setPreset(int idx, int channel, int preset) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     Message<Preset> msg(this);
@@ -894,7 +920,7 @@ void Client::setPreset(int idx, int channel, int preset) {
 
 void Client::setMonoChannels(int idx, uint64 channels) {
     traceScope();
-    if (!isReadyLockFree()) {
+    if (!canUseConnection()) {
         return;
     };
     logln("updating mono channels for plugin " << idx << ": " << ChannelSet::toString(channels, 0, m_channelsOut));
@@ -1064,7 +1090,7 @@ void Client::mouseWheelMove(const MouseEvent& event, const MouseWheelDetails& wh
 void Client::sendMouseEvent(MouseEvType ev, Point<float> p, bool isShiftDown, bool isCtrlDown, bool isAltDown,
                             const MouseWheelDetails* wheel) {
     traceScope();
-    if (!isReadyLockFree() || m_processor->getActivePlugin() == -1) {
+    if (!canUseConnection() || m_processor->getActivePlugin() == -1) {
         return;
     };
     Message<Mouse> msg(this);
@@ -1089,7 +1115,7 @@ void Client::sendMouseEvent(MouseEvType ev, Point<float> p, bool isShiftDown, bo
 
 bool Client::keyPressed(const KeyPress& kp, Component* /* originatingComponent */) {
     traceScope();
-    if (!isReadyLockFree() || m_processor->getActivePlugin() == -1) {
+    if (!canUseConnection() || m_processor->getActivePlugin() == -1) {
         return false;
     };
     auto modkeys = kp.getModifiers();
@@ -1253,6 +1279,9 @@ bool Client::keyPressed(const KeyPress& kp, Component* /* originatingComponent *
 
 void Client::updateScreenCaptureArea(int val) {
     traceScope();
+    if (!canUseConnection()) {
+        return;
+    }
     Message<UpdateScreenCaptureArea> msg(this);
     PLD(msg).setNumber(val);
     LockByID lock(*this, UPDATESCREENCAPTUREAREA);
@@ -1261,6 +1290,9 @@ void Client::updateScreenCaptureArea(int val) {
 
 void Client::rescan(bool wipe) {
     traceScope();
+    if (!canUseConnection()) {
+        return;
+    }
     Message<Rescan> msg(this);
     PLD(msg).setNumber(wipe ? 1 : 0);
     LockByID lock(*this, RESCAN);
@@ -1269,6 +1301,9 @@ void Client::rescan(bool wipe) {
 
 void Client::restart() {
     traceScope();
+    if (!canUseConnection()) {
+        return;
+    }
     Message<Restart> msg(this);
     LockByID lock(*this, RESTART);
     msg.send(m_cmdOut.get());

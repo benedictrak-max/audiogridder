@@ -19,6 +19,7 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Kontakt 8 no longer freezes when you change instruments
 - No more tracks that stay silent when many of them connect at the same time
 - Instruments that hang are ended and reloaded, and the plugin reconnects by itself
+- After a restart of the server all tracks come back, also in big projects where loading takes minutes (new in 1.2.0-9)
 
 **Dropouts and speed**
 - A lost network packet no longer causes a 200-350 ms dropout
@@ -26,7 +27,7 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Silent outputs are not sent over the network
 - Plugin windows need less bandwidth and CPU time
 - The monitor window needs less CPU time with many tracks
-- Searching for servers no longer uses a full CPU core, on a Mac even two (new in 1.2.0-8). On the MacBook Air below
+- Searching for servers no longer uses a full CPU core, on a Mac even two. On the MacBook Air below
 with 105 tracks: monitor app 93% -> 4%, plugins 174% -> 64% of a core
 
 **Disk space**

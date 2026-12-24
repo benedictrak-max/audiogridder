@@ -32,6 +32,8 @@ orchestral libraries on a Windows PC.
 - No more tracks that stay silent when many of them connect at the same time.
 - If the server doesn't answer, the plugin gives up and reconnects by itself instead of blocking the DAW.
 - Removing the last AudioGridder track no longer risks a hang.
+- After a restart of the server all tracks come back. In big projects many of them gave up after 15 seconds while the
+  server was still loading their instruments, and stayed dead.
 
 **Dropouts**
 - A lost network packet no longer stops the audio for 200-350 ms. Audio blocks are sent ahead instead of one by one.
