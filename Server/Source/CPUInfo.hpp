@@ -23,6 +23,9 @@ class CPUInfo : public Thread, public LogTag, public SharedInstance<CPUInfo> {
     void run() override;
 
     static float getUsage() { return m_usage; }
+#if defined(JUCE_MAC)
+    static int64 getFreeMemoryMB();
+#endif
 
   private:
     static std::atomic<float> m_usage;

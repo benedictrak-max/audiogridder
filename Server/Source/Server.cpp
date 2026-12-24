@@ -17,7 +17,9 @@
 #include "Processor.hpp"
 
 #ifdef JUCE_MAC
+#include <signal.h>
 #include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 #ifdef JUCE_LINUX
@@ -133,6 +135,8 @@ static int64 getFreeMemoryMB() {
             return line.fromFirstOccurrenceOf(":", false, false).trim().getLargeIntValue() / 1024;
         }
     }
+#elif JUCE_MAC
+    return CPUInfo::getFreeMemoryMB();
 #endif
     return -1;
 }

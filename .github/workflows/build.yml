@@ -110,14 +110,16 @@ jobs:
           -DCMAKE_OSX_ARCHITECTURES=arm64
           -DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)"
           -DAG_MACOS_TARGET=11.1
-          -DAG_WITH_SERVER=OFF -DAG_ENABLE_CODE_SIGNING=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF
+          -DAG_ENABLE_CODE_SIGNING=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF
       - name: Build
         run: >
           cmake --build build --parallel "$(sysctl -n hw.ncpu)"
-          --target AudioGridderFx_AU AudioGridderInst_AU AudioGridderMidi_AU
+          --target AudioGridderServer AudioGridderFx_AU AudioGridderInst_AU AudioGridderMidi_AU
           AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3 AudioGridderPluginTray
       - name: Installer
-        run: package/buildMacPkg.sh build "$AG_VERSION"
+        run: |
+          package/buildMacPkg.sh build "$AG_VERSION" plugin
+          package/buildMacPkg.sh build "$AG_VERSION" server
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -126,7 +128,7 @@ jobs:
       - name: Audio Unit validation
         run: |
           set -o pipefail
-          sudo installer -pkg dist/*.pkg -target /
+          sudo installer -pkg dist/AudioGridderPlugin_*.pkg -target /
           sleep 5
           auval -v aumu E402 XE47 | tail -20
 

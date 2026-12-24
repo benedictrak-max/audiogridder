@@ -22,6 +22,8 @@
 #include <windows.h>
 #include <stdlib.h>
 #include <tchar.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace e47 {
@@ -151,10 +153,9 @@ void App::initialise(const String& commandLineParameters) {
             m_menuWindow = std::make_unique<MenuBarWindow>(this);
 #endif
 #ifdef JUCE_MAC
+            // Needed to pass mouse clicks and keys to plugin windows. macOS shows its own dialog.
             if (!askForAccessibilityPermission()) {
-                AlertWindow::showMessageBox(
-                    AlertWindow::WarningIcon, "Warning",
-                    "AudioGridder needs the Accessibility permission to remote control plugins.", "OK");
+                logln("the Accessibility permission is missing, plugin windows can't be controlled");
             }
 #endif
             json opts;

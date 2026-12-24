@@ -45,6 +45,25 @@ namespace e47 {
 
 std::atomic<float> CPUInfo::m_usage{0.0f};
 
+#if defined(JUCE_MAC)
+int64 CPUInfo::getFreeMemoryMB() {
+    // like "available" in other systems: what is free or can be used right away, without swapping
+    vm_size_t pageSize = 0;
+    vm_statistics64_data_t vmStats;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    auto host = mach_host_self();
+    bool ok = host_page_size(host, &pageSize) == KERN_SUCCESS &&
+              host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vmStats, &count) == KERN_SUCCESS;
+    mach_port_deallocate(mach_task_self(), host);
+    if (!ok) {
+        return -1;
+    }
+    // free_count includes the speculative pages
+    auto pages = (int64)vmStats.free_count + (int64)vmStats.external_page_count + (int64)vmStats.purgeable_count;
+    return pages * (int64)pageSize / (1024 * 1024);
+}
+#endif
+
 void CPUInfo::run() {
     traceScope();
 
@@ -95,8 +114,10 @@ void CPUInfo::run() {
             usageTime += procInfoEnd[i].cpu_ticks[CPU_STATE_NICE] - procInfoStart[i].cpu_ticks[CPU_STATE_NICE];
             idleTime += procInfoEnd[i].cpu_ticks[CPU_STATE_IDLE] - procInfoStart[i].cpu_ticks[CPU_STATE_IDLE];
         }
+        vm_deallocate(mach_task_self(), (vm_address_t)procInfoStart, procInfoCount * sizeof(integer_t));
+        vm_deallocate(mach_task_self(), (vm_address_t)procInfoEnd, procInfoCount * sizeof(integer_t));
         float totalTime = (float)usageTime + idleTime;
-        float usage = (float)usageTime / totalTime * 100;
+        float usage = totalTime > 0 ? (float)usageTime / totalTime * 100 : 0;
 #elif defined(JUCE_WINDOWS)
         DWORD retSize;
         SYSTEM_BASIC_INFORMATION sbi = {0};

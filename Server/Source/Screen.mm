@@ -75,6 +75,16 @@ int getCaptureDeviceIndex() {
 }
 
 void askForScreenRecordingPermission() {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 110000
+    if (@available(macOS 11.0, *)) {
+        if (!CGPreflightScreenCaptureAccess()) {
+            setLogTagStatic("screen");
+            logln("the Screen Recording permission is missing, plugin windows can't be shown");
+            CGRequestScreenCaptureAccess();
+        }
+        return;
+    }
+#endif
 #if __MAC_OS_X_VERSION_MIN_REQUIRED >= 1080
     CGDisplayStreamRef stream =
         CGDisplayStreamCreate(CGMainDisplayID(), 1, 1, kCVPixelFormatType_32BGRA, nil,
@@ -87,7 +97,9 @@ void askForScreenRecordingPermission() {
 }
 
 bool askForAccessibilityPermission() {
-    return AXIsProcessTrusted();
+    // shows a dialog that leads to the right page of the system settings
+    NSDictionary* opts = @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @YES};
+    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
 }
 
 }
