@@ -8,7 +8,7 @@ from Logic on a MacBook Air M3.
 AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
 orchestral libraries on a Windows PC.
 
-**[Download](../../releases)** · [What is different](#what-is-different) · [Install](#install) · [Problems](#problems)
+**[Download 1.2.0-12](../../releases/tag/community-1.2.0-12)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [VST2](#what-about-vst2) · [Problems](#problems)
 
 ## What is different
 
@@ -72,6 +72,14 @@ The new plugin works with the original 1.2.0 server and the other way round. You
 To go back, install the original from [audiogridder.com](https://audiogridder.com).
 
 Not included: VST2 and AAX, Intel Macs, the macOS and Linux servers. The server loads VST3 plugins only.
+
+## What about VST2?
+
+It can't be included here, neither as a plugin nor for loading VST2 plugins on the server. Both need a licence from Steinberg,
+and Steinberg stopped giving those out in October 2018. The code is still there, it is only switched off.
+
+If you need VST2 plugins, keep the original 1.2.0 server. It works together with the plugin from here, but then you miss the
+fixes that are part of the server.
 
 ## Problems
 
