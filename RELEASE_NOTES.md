@@ -12,7 +12,7 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Works in Logic Pro 13, multi-output included
 - New multi-output instruments start with one stereo pair, pick more in the output menu
 - Tracks can be switched off, deleted or frozen in big projects without Logic hanging
-- Big projects with multi-output instruments open much faster, about 0.6 seconds less per track (new in 1.2.0-11)
+- Big projects with multi-output instruments open much faster, about 0.6 seconds less per track (new in 1.2.0-12)
 - Saving big projects is faster
 - Plugin automation is in time when you bounce or freeze
 
@@ -20,7 +20,8 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - Kontakt 8 no longer freezes when you change instruments
 - No more tracks that stay silent when many of them connect at the same time
 - Instruments that hang are ended and reloaded, and the plugin reconnects by itself
-- After a restart of the server all tracks come back, also in big projects where loading takes minutes (new in 1.2.0-11)
+- After a restart of the server all tracks come back, also in big projects where loading takes minutes (new in 1.2.0-12)
+- Quitting and restarting the server is faster with many tracks and can no longer get stuck (new in 1.2.0-12)
 
 **Dropouts and speed**
 - A lost network packet no longer causes a 200-350 ms dropout
@@ -39,7 +40,7 @@ with 105 tracks: monitor app 93% -> 4%, plugins 174% -> 64% of a core
 
 ### Tested with
 Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: **105 stereo tracks**
-with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6 to 1.2.0-11).
+with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6 to 1.2.0-12).
 
 **You need gigabit all the way.** 30 stereo tracks already fill a 100 Mbit switch, hub or cable.
 

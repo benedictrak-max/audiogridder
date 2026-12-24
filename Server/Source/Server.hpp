@@ -220,10 +220,22 @@ class Server : public Thread, public LogTag {
                 std::lock_guard<std::mutex> lock(mtx);
                 sandboxes.swapWith(sandboxesCpy);
             }
-            for (auto sandbox : sandboxesCpy) {
-                if (sandbox != nullptr) {
-                    sandbox->killWorkerProcess();
+            // Ending a process takes a moment, so do it in parallel. Otherwise a restart with 100 instances takes ages.
+            std::atomic_int next{0};
+            std::vector<std::thread> threads;
+            auto work = [&] {
+                for (int i = next++; i < sandboxesCpy.size(); i = next++) {
+                    if (auto& sandbox = sandboxesCpy.getReference(i)) {
+                        sandbox->killWorkerProcess();
+                    }
                 }
+            };
+            for (int i = 1; i < jmin(16, sandboxesCpy.size()); i++) {
+                threads.emplace_back(work);
+            }
+            work();
+            for (auto& t : threads) {
+                t.join();
             }
         }
 

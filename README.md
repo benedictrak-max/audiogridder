@@ -36,6 +36,7 @@ orchestral libraries on a Windows PC.
 - Removing the last AudioGridder track no longer risks a hang.
 - After a restart of the server all tracks come back. In big projects many of them gave up after 15 seconds while the
   server was still loading their instruments, and stayed dead.
+- Quitting and restarting the server is faster with many tracks, and it can no longer get stuck while shutting down.
 
 **Dropouts**
 - A lost network packet no longer stops the audio for 200-350 ms. Audio blocks are sent ahead instead of one by one.

@@ -1292,7 +1292,16 @@ void Server::runServer() {
     }
 
     logln("creating listener " << (m_host.length() == 0 ? "*" : m_host) << ":" << (m_port + getId()));
-    if (m_masterSocket.createListener6(m_port + getId(), m_host)) {
+    // The processes of a previous server inherit its port on Windows and might need a moment to end
+    bool listening = m_masterSocket.createListener6(m_port + getId(), m_host);
+    if (!listening) {
+        logln("the port is still in use, waiting for it");
+        for (int i = 0; i < 60 && !listening && !threadShouldExit(); i++) {
+            sleepExitAware(500);
+            listening = m_masterSocket.createListener6(m_port + getId(), m_host);
+        }
+    }
+    if (listening) {
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
         while (!threadShouldExit()) {
             checkParked();
@@ -1462,14 +1471,15 @@ void Server::runServer() {
 
         shutdownWorkers();
 
-        if (m_sandboxes.size() > 0) {
-            for (auto pair : m_sandboxes) {
-                pair.second->terminate();
-                m_sandboxDeleter->add(pair.second);
+        // Work on a copy, sandboxes that disconnect at the same time remove themselves from the map
+        for (auto& sandbox : m_sandboxes.getValues()) {
+            if (nullptr != sandbox) {
+                sandbox->terminate();
+                m_sandboxes.erase(sandbox->id);
+                m_sandboxDeleter->add(std::move(sandbox));
             }
-            m_sandboxes.clear();
         }
-    } else {
+    } else if (!threadShouldExit()) {
         logln("failed to create master listener");
         runOnMsgThreadAsync([this] {
             traceScope();

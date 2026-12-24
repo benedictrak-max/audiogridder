@@ -333,6 +333,25 @@ void App::prepareShutdown(uint32 exitCode) {
     if (!m_preparingShutdown.exchange(true)) {
         logln("preparing shutdown");
 
+        if (m_server != nullptr && m_server->getSandboxModeRuntime() == Server::SANDBOX_NONE) {
+            // Never get stuck: if anything blocks the shutdown, end the process the hard way. The sandboxes notice this and
+            // end as well. (The exit code tells our parent process to start a new server, if this is a restart.)
+            File runFile(Defaults::getConfigFileName(Defaults::ConfigServerRun, {{"id", String(m_server->getId())}}));
+            std::thread([this, runFile] {
+                Thread::setCurrentThreadName("ShutdownGuard");
+                Thread::sleep(Defaults::SERVER_SHUTDOWN_TIMEOUT);
+                setLogTagStatic("app");
+                logln("error: the shutdown hangs, terminating this process");
+                runFile.deleteFile();
+                Thread::sleep(200);  // let the logger finish
+#if JUCE_WINDOWS
+                TerminateProcess(GetCurrentProcess(), m_exitCode);
+#else
+                ::_exit((int)m_exitCode);
+#endif
+            }).detach();
+        }
+
         std::thread([this] {
             Thread::setCurrentThreadName("ShutdownThread");
 

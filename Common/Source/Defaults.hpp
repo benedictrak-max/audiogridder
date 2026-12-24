@@ -32,6 +32,7 @@ static constexpr int64 HANG_TIMEOUT_ATTACH = 10000;     // ...if the client want
 static constexpr int64 HANG_TIMEOUT_NO_CLIENT = 20000;  // ...if the client is gone
 static constexpr int64 HANG_TIMEOUT_WORKER = 60000;     // ...if the client is still waiting for the previous connection to end
 static constexpr int64 HANG_TIMEOUT_EXIT = 20000;       // ...if the process should exit
+static constexpr int SERVER_SHUTDOWN_TIMEOUT = 30000;  // milliseconds until a server that should exit gets killed
 static constexpr int64 HANG_TIMEOUT_MAX = 600000;       // ...in any case
 
 static constexpr int SCAN_WORKERS = 8;
