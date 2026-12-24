@@ -148,6 +148,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "There is a release for this tag already, nothing to do"; exit 0
+          fi
           (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" dist/* --draft --prerelease \
             --title "AudioGridder community build ${GITHUB_REF_NAME#community-}" --notes-file RELEASE_NOTES.md
