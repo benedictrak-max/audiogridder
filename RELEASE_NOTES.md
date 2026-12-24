@@ -20,9 +20,16 @@ The files are not signed. macOS: System Settings > Privacy & Security > "Open An
 - New multi-output instruments start with one stereo pair, pick more in the output menu
 - Network discovery no longer uses a full CPU core in big projects
 
+### Tested with
+Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: 35 stereo tracks with
+Kontakt 8 and Spitfire BBC Symphony Orchestra Discover.
+
+**You need gigabit all the way.** 30 stereo tracks already fill a 100 Mbit switch, hub or cable.
+
 ### Please note
-- This is a first test version. Save your projects under a new name before you use it.
-- VST3 only, no VST2 and AAX. No Intel Macs, no server for macOS and Linux.
+- This is a young test version, used on one setup so far. Save your projects under a new name before you use it.
+- The plugin comes as AU and VST3 (Mac) and VST3 (Windows), no VST2 and AAX. No Intel Macs, no server for macOS and Linux.
 - To go back, install the original from https://audiogridder.com.
 
-All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him.
+All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together
+with Claude (by Anthropic), two of them come from or were found by MistaMin.

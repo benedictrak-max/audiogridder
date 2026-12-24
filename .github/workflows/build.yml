@@ -133,7 +133,8 @@ jobs:
   release:
     name: Draft release
     needs: [windows, macos]
-    if: startsWith(github.ref, 'refs/tags/community-')
+    # GitHub sometimes has no free Mac. Create the draft anyway, the .pkg can be added by hand before publishing.
+    if: always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/community-')
     runs-on: ubuntu-latest
     permissions:
       contents: write
