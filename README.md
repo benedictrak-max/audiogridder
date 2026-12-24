@@ -2,7 +2,8 @@
 
 This is a fork of [AudioGridder](https://github.com/apohl79/audiogridder) 1.2.0 by Andreas Pohl. It is **not** an
 official release and not supported by him. It makes AudioGridder work with **Logic Pro 13** and fixes freezes and dropouts.
-Tested with 105 stereo tracks of Kontakt 8 and BBC Symphony Orchestra Discover on a MacBook Air M3.
+Tested with 105 stereo tracks of Kontakt 8 and BBC Symphony Orchestra Discover, played on a Windows 11 PC (Ryzen 9 9950X3D)
+from Logic on a MacBook Air M3.
 
 AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
 orchestral libraries on a Windows PC.
@@ -21,6 +22,7 @@ orchestral libraries on a Windows PC.
 - Plugin automation is in time when you bounce or freeze.
 - The transfer mode "Only when MIDI is playing" no longer loses controllers (such as the mod wheel) before the first note.
 - Searching for servers no longer uses a full CPU core. On a Mac it was even two, one in the DAW and one in the monitor app.
+  With 105 tracks on a MacBook Air M3, the monitor app went from 93% to 4% of a core and all plugins together from 174% to 64%.
 
 **Freezes**
 - Instruments that print log messages (such as Kontakt 8) no longer freeze after a few instrument changes.
@@ -59,7 +61,7 @@ The new plugin works with the original 1.2.0 server and the other way round. You
 1. Quit your DAW and the AudioGridder server. The installers replace version 1.2.0 of the same component.
 2. The files are **not signed** with a paid developer certificate, so your computer warns you.
    macOS: try to open the file once, then System Settings > Privacy & Security > "Open Anyway".
-   Windows: "More info" > "Run anyway". Every release lists the SHA-256 checksums.
+   Windows: "More info" > "Run anyway". GitHub shows the SHA-256 checksum next to each file of a release.
 3. Logic: restart the Mac, then rescan "AGridder (inst)" in the Plug-in Manager.
 
 To go back, install the original from [audiogridder.com](https://audiogridder.com).
