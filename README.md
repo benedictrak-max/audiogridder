@@ -76,7 +76,8 @@ Not included: VST2 and AAX, Intel Macs, the macOS and Linux servers. The server 
 ## What about VST2?
 
 It can't be included here, neither as a plugin nor for loading VST2 plugins on the server. Both need a licence from Steinberg,
-and Steinberg stopped giving those out in October 2018. The code is still there, it is only switched off.
+and Steinberg stopped giving those out in October 2018. The AudioGridder side of the
+code is still there, but the files from Steinberg that it needs are not, and they may not be passed on.
 
 If you need VST2 plugins, keep the original 1.2.0 server. It works together with the plugin from here, but then you miss the
 fixes that are part of the server.
