@@ -31,5 +31,9 @@ Kontakt 8 and Spitfire BBC Symphony Orchestra Discover.
 - The plugin comes as AU and VST3 (Mac) and VST3 (Windows), no VST2 and AAX. No Intel Macs, no server for macOS and Linux.
 - To go back, install the original from https://audiogridder.com.
 
+### Want a Mac server or Linux?
+Not available yet. If you'd really use one, [open an issue](https://github.com/benedictrak-max/audiogridder/issues) and tell
+me your setup. If there's interest, maybe I'll look into it, and kindly ask Claude to look into it with me.
+
 All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together
 with Claude (by Anthropic), two of them come from or were found by MistaMin.

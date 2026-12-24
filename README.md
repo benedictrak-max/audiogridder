@@ -42,7 +42,7 @@ The new plugin works with the original 1.2.0 server and the other way round. You
 |---|---|
 | Computer that runs the instruments (Windows, 64 bit) | `AudioGridderServer_..._Windows.exe` |
 | Mac with your DAW (Apple silicon) | `AudioGridderPlugin_..._macOS-AppleSilicon.pkg` |
-| Windows PC with your DAW | `AudioGridderPlugin_..._Windows.exe` |
+| Windows PC with your DAW (untested) | `AudioGridderPlugin_..._Windows.exe` |
 
 1. Quit your DAW and the AudioGridder server. The installers replace version 1.2.0 of the same component.
 2. The files are **not signed** with a paid developer certificate, so your computer warns you.
@@ -62,6 +62,11 @@ your computers and plugins.
 
 **Dropouts?** Use a cable, not Wi-Fi, and set the buffer to 8-12 blocks. If the log on the DAW side says "read queue empty" again
 and again, packets get lost: check network drivers, cables and switches first.
+
+## Want a Mac server or Linux?
+
+Not available yet. If you'd really use one, [open an issue](https://github.com/benedictrak-max/audiogridder/issues) and tell
+me your setup. If there's interest, maybe I'll look into it, and kindly ask Claude to look into it with me.
 
 ## Build it yourself
 
