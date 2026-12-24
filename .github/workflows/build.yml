@@ -81,12 +81,19 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS (Apple silicon)
+    name: macOS (${{ matrix.label }})
     runs-on: macos-15
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: AppleSilicon, arch: arm64, deps: macos-11.1-arm64, target: '11.1' }
+          # cross-compiled, the checks at the end run with Rosetta
+          - { label: Intel, arch: x86_64, deps: macos-10.8-x86_64, target: '10.13' }
     env:
       # the old JUCE uses a screen capture call that is not available when targeting macOS 15
-      MACOSX_DEPLOYMENT_TARGET: '11.1'
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +104,7 @@ jobs:
           repository: ${{ env.DEPS_REPO }}
           ref: ${{ env.DEPS_REV }}
           path: deps
-          sparse-checkout: macos-11.1-arm64
+          sparse-checkout: ${{ matrix.deps }}
       - name: Version
         run: |
           v=$(sed -n 's/^#define AUDIOGRIDDER_VERSION "\(.*\)"/\1/p' Common/Source/Version.hpp)
@@ -106,10 +113,10 @@ jobs:
       - name: Configure
         run: >
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-          -DAG_DEPS_ROOT="$PWD/deps/macos-11.1-arm64"
-          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DAG_DEPS_ROOT="$PWD/deps/${{ matrix.deps }}"
+          -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }}
           -DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)"
-          -DAG_MACOS_TARGET=11.1
+          -DAG_MACOS_TARGET=${{ matrix.target }}
           -DAG_ENABLE_CODE_SIGNING=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF
       - name: Build
         run: >
@@ -118,19 +125,34 @@ jobs:
           AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3 AudioGridderPluginTray
       - name: Installer
         run: |
-          package/buildMacPkg.sh build "$AG_VERSION" plugin
-          package/buildMacPkg.sh build "$AG_VERSION" server
+          package/buildMacPkg.sh build "$AG_VERSION" plugin ${{ matrix.label }}
+          package/buildMacPkg.sh build "$AG_VERSION" server ${{ matrix.label }}
       - uses: actions/upload-artifact@v7
         with:
-          name: macos
+          name: macos-${{ matrix.label }}
           path: dist/*.pkg
           if-no-files-found: error
+      - name: Does the server start?
+        run: |
+          sudo installer -pkg dist/AudioGridderServer_*.pkg -target /
+          app=/Applications/AudioGridderServer.app/Contents/MacOS/AudioGridderServer
+          file "$app"
+          "$app" > server.txt 2>&1 &
+          for i in $(seq 90); do nc -z localhost 55056 && ok=1 && break; sleep 1; done
+          sleep 10
+          pgrep -fl AudioGridderServer || ok=
+          tail -5 server.txt
+          find ~/Library/Logs/AudioGridder -name '*.log' -type f -exec sh -c 'echo "== $1"; tail -60 "$1"' _ {} \;
+          ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+          killall AudioGridderServer || true
+          test -n "$ok"
       - name: Audio Unit validation
+        if: always()
         run: |
           set -o pipefail
           sudo installer -pkg dist/AudioGridderPlugin_*.pkg -target /
           sleep 5
-          auval -v aumu E402 XE47 | tail -20
+          arch -${{ matrix.arch }} auval -v aumu E402 XE47 | tail -20
 
   linux:
     name: Linux (plugin)
