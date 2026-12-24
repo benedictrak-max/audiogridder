@@ -16,6 +16,9 @@ orchestral libraries on a Windows PC.
   ([#1191](https://github.com/apohl79/audiogridder/discussions/1191)). New tracks start with one stereo pair, one click
   gives you more.
 - Tracks can be switched off, deleted or frozen in big projects without Logic hanging.
+- Saving big projects is faster: the state of an instrument is only sent over the network if it has changed.
+- Plugin automation is in time when you bounce or freeze.
+- The transfer mode "Only when MIDI is playing" no longer loses controllers (such as the mod wheel) before the first note.
 - Network discovery no longer uses a full CPU core when the DAW has more than about 1000 files open.
 
 **Freezes**
@@ -23,10 +26,14 @@ orchestral libraries on a Windows PC.
 - No deadlock with VST3 plugins that ask the host for a restart while they are loading or being activated.
 - Plugins never wait for the network when they change many parameters at once.
 - An instrument that hangs anyway is ended and reloaded when you reconnect.
+- No more tracks that stay silent when many of them connect at the same time.
+- If the server doesn't answer, the plugin gives up and reconnects by itself instead of blocking the DAW.
+- Removing the last AudioGridder track no longer risks a hang.
 
 **Dropouts**
 - A lost network packet no longer stops the audio for 200-350 ms. Audio blocks are sent ahead instead of one by one.
 - Silent outputs are not sent over the network.
+- Reconnecting no longer blocks the audio thread of the DAW.
 - Streaming the plugin window takes less bandwidth and CPU time.
 
 **Keep samples loaded**
