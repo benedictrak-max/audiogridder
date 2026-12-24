@@ -83,7 +83,7 @@ ag_strip(AudioGridderServer Server)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   target_link_libraries(AudioGridderServer PRIVATE "-framework AVFoundation -framework CoreMedia")
-  if(AG_MACOS_TARGET STRGREATER_EQUAL 10.8)
+  if(AG_MACOS_TARGET VERSION_GREATER_EQUAL 10.8)
     target_link_libraries(AudioGridderServer PRIVATE "-framework VideoToolbox")
   endif()
   ag_bundle_add_crashpad(AudioGridderServer)

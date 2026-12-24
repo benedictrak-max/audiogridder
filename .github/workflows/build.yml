@@ -130,9 +130,56 @@ jobs:
           sleep 5
           auval -v aumu E402 XE47 | tail -20
 
+  linux:
+    name: Linux (plugin)
+    # the oldest one, so that the result also runs on older systems (Mint 21, Debian 12 and newer)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Get the prebuilt libraries
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.DEPS_REPO }}
+          ref: ${{ env.DEPS_REV }}
+          path: deps
+          sparse-checkout: linux-x86_64
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libfreetype6-dev libx11-dev libxcomposite-dev \
+            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxtst-dev libgl1-mesa-dev
+      - name: Version
+        run: |
+          v=$(sed -n 's/^#define AUDIOGRIDDER_VERSION "\(.*\)"/\1/p' Common/Source/Version.hpp)
+          test -n "$v"
+          echo "AG_VERSION=$v" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DAG_DEPS_ROOT="$PWD/deps/linux-x86_64"
+          -DAG_WITH_SERVER=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF
+      - name: Build
+        run: >
+          cmake --build build
+          --target AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3 AudioGridderPluginTray
+      - name: Archive
+        run: package/buildLinuxTar.sh build "$AG_VERSION"
+      - name: Try the installer
+        run: |
+          mkdir try && tar xzf dist/*.tar.gz -C try && try/*/install.sh
+          ls -R ~/.vst3 | head -30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   release:
     name: Draft release
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     # GitHub sometimes has no free Mac. Create the draft anyway, the .pkg can be added by hand before publishing.
     if: always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/community-')
     runs-on: ubuntu-latest

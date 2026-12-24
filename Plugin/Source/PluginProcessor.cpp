@@ -2067,6 +2067,11 @@ void PluginProcessor::TrayConnection::run() {
                 path << "/AudioGridderPluginTray/AudioGridderPluginTray.exe";
 #elif JUCE_LINUX
                 path << "/local/share/audiogridder/AudioGridderPluginTray";
+                // installed without root
+                auto userPath = File("~/.local/share/audiogridder/AudioGridderPluginTray");
+                if (userPath.existsAsFile()) {
+                    path = userPath.getFullPathName();
+                }
 #endif
                 if (File(path).existsAsFile()) {
                     logln("tray connection failed, trying to run tray app: " << path);
