@@ -1,11 +1,12 @@
 **Unofficial community build** of AudioGridder 1.2.0. For Logic Pro 13, Kontakt 8 and less than perfect networks.
 
-### New in 1.2.0-14
-- Broken or nonsense data from the network no longer crashes instruments or ends the connection of a track, and the server checks the first message of each client
-- A device in the network that sends broken announcements can no longer stop the plugin from finding servers
-- Names with special characters (such as umlauts or c with caron) are no longer cut off or garbled
+### New in 1.2.0-15
+- The plugin is now also available as **CLAP** (Windows, Mac and Linux) and **LV2** (Linux). The installers contain all formats.
+- Nothing has changed in the server and in the AU and VST3 versions of the plugin. If you don't need CLAP or LV2, you don't need to update from 1.2.0-14.
 
-Based on work by MistaMin. Update both the server and the plugin.
+### New in 1.2.0-14
+- Broken or nonsense data from the network no longer crashes instruments or stops the plugin from finding servers
+- Names with special characters (such as ä, č or š) are no longer cut off or garbled
 
 ### Which file do I need?
 **Computer that runs the instruments:** the server
@@ -64,7 +65,7 @@ Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D),
 
 ### Please note
 - This is a young test version, used on one setup so far. Save your projects under a new name before you use it.
-- The plugin comes as AU and VST3 (Mac) and VST3 (Windows, Linux), no VST2 and AAX.
+- The plugin comes as AU, VST3 and CLAP (Mac), VST3 and CLAP (Windows), VST3, CLAP and LV2 (Linux). No VST2 and AAX.
 - There is no server for Linux, because it could only load plugins made for Linux. Kontakt, Spitfire and most other commercial instruments don't exist for Linux. With the Linux plugin you can use them from a Windows PC or a Mac instead.
 - To go back, install the original from https://audiogridder.com.
 

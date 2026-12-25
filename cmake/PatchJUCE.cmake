@@ -31,3 +31,30 @@ ag_patch_juce("juce_audio_processors/format_types/juce_VST3Common.h"
 ag_patch_juce("juce_audio_plugin_client/AU/juce_AU_Wrapper.mm"
               "syncAudioUnitWithChannelSet (isInput, busNr,\n"
               "syncAudioUnitWithChannelSet (isInput, busNr + 1,\n")
+
+# LV2 names of parameters can't start with a digit. JUCE replaces it, so that the names of 0-9 are all the same and the host
+# can't tell the parameters apart.
+ag_patch_juce("juce_audio_plugin_client/LV2/juce_LV2_Client.cpp"
+              "URL::addEscapeChars (LegacyAudioParameter::getParamID (&param, false), true)"
+              "URL::addEscapeChars (\"slot\" + LegacyAudioParameter::getParamID (&param, false), true)")
+
+# Hosts such as Ardour announce the largest block that is ever possible (8192). Prepare the plugin for the block size that is
+# really used, if the host tells it. Otherwise the latency is much higher than needed.
+ag_patch_juce("juce_audio_plugin_client/LV2/juce_LV2_Client.cpp"
+              "return new LV2PluginInstance { sampleRate, *blockSize, pathToBundle, *mapFeature };"
+              "const auto nominalUrid = mapFeature->map (mapFeature->handle, LV2_BUF_SIZE__nominalBlockLength);
+            const auto* nominalOption = findMatchingOption (options, nominalUrid);
+            const auto nominal = nominalOption != nullptr ? parser.parseNumericOption<int64_t> (nominalOption) : blockSize;
+            auto* newInstance = new LV2PluginInstance { sampleRate, *blockSize, pathToBundle, *mapFeature };
+            if (nominal.hasValue() && *nominal > 0 && *nominal < *blockSize)
+                newInstance->setNominalBlockSize (sampleRate, (int) *nominal);
+            return newInstance;")
+ag_patch_juce("juce_audio_plugin_client/LV2/juce_LV2_Client.cpp"
+              "    void connect (uint32_t port, void* data)\n"
+              "    void setNominalBlockSize (double sampleRate, int blockSize)
+    {
+        processor->setRateAndBufferSizeDetails (sampleRate, blockSize);
+        processor->prepareToPlay (sampleRate, blockSize);
+    }
+
+    void connect (uint32_t port, void* data)\n")

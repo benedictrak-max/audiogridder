@@ -14,14 +14,15 @@ find_bundle() {
 case "$WHAT" in
 plugin)
   NAME=AudioGridderPlugin
-  AU="$ROOT/Library/Audio/Plug-Ins/Components"; VST3="$ROOT/Library/Audio/Plug-Ins/VST3"
-  mkdir -p "$AU" "$VST3"
+  AU="$ROOT/Library/Audio/Plug-Ins/Components"; VST3="$ROOT/Library/Audio/Plug-Ins/VST3"; CLAP="$ROOT/Library/Audio/Plug-Ins/CLAP"
+  mkdir -p "$AU" "$VST3" "$CLAP"
   for name in AudioGridder AudioGridderInst AudioGridderMidi; do
     src="$(find_bundle "$name.component")"; ditto "$src" "$AU/$name.component"
     src="$(find_bundle "$name.vst3")"; ditto "$src" "$VST3/$name.vst3"
+    src="$(find_bundle "$name.clap")"; ditto "$src" "$CLAP/$name.clap"
   done
   src="$(find_bundle AudioGridderPluginTray.app)"; ditto "$src" "$ROOT/Applications/AudioGridderPluginTray.app"
-  bundles=("$AU"/* "$VST3"/* "$ROOT/Applications"/*)
+  bundles=("$AU"/* "$VST3"/* "$CLAP"/* "$ROOT/Applications"/*)
   cat > "$SCRIPTS/postinstall" <<'S'
 #!/bin/bash
 # make Logic see the new version

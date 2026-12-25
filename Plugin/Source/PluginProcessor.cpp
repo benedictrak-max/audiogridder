@@ -61,7 +61,8 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
 
     m_client = std::make_unique<Client>(this);
     setLogTagSource(m_client.get());
-    logln(m_mode << " plugin loaded, " << getWrapperTypeDescription(wrapperType)
+    logln(m_mode << " plugin loaded, "
+                 << (wrapperType == wrapperType_Undefined ? "CLAP" : getWrapperTypeDescription(wrapperType))
                  << " (version: " << AUDIOGRIDDER_VERSION << ", build date: " << AUDIOGRIDDER_BUILD_DATE << ")");
 
 #ifndef AG_UNIT_TESTS

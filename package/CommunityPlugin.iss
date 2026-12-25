@@ -1,4 +1,4 @@
-; Windows installer for the VST3 plugins, built by .github/workflows/build.yml
+; Windows installer for the VST3 and CLAP plugins, built by .github/workflows/build.yml
 #ifndef Version
   #define Version "dev"
 #endif
@@ -17,5 +17,6 @@ OutputDir=..\dist
 
 [Files]
 Source: "..\stage\vst3\*.vst3"; DestDir: "{commoncf64}\VST3"; Flags: ignoreversion
+Source: "..\stage\clap\*.clap"; DestDir: "{commoncf64}\CLAP"; Flags: ignoreversion
 Source: "..\stage\tray\AudioGridderPluginTray.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion

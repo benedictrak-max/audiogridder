@@ -617,6 +617,8 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         int chSC = Defaults::PLUGIN_CHANNELS_SC;
         bool useMonoOutputBuses = true;
         bool useMultipleOutputBuses = false;
+        // The hosts can't change the layout of these formats (the CLAP wrapper has no type of its own in JUCE)
+        bool isFixedLayout = wt == WrapperType::wrapperType_Undefined || wt == WrapperType::wrapperType_LV2;
 
 #if JucePlugin_IsSynth
         chIn = 0;
@@ -624,11 +626,15 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         if (wt == WrapperType::wrapperType_AudioUnit) {
             chOut = 2;
             useMultipleOutputBuses = false;
-        } else if (wt == WrapperType::wrapperType_AAX) {
+        } else if (wt == WrapperType::wrapperType_AAX || isFixedLayout) {
             useMonoOutputBuses = false;
         }
 #else
-        ignoreUnused(wt);
+        if (isFixedLayout) {
+            chIn = jmin(chIn, 2);
+            chOut = jmin(chOut, 2);
+            chSC = jmin(chSC, 2);
+        }
 #endif
 
         auto bp = BusesProperties();

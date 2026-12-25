@@ -12,6 +12,8 @@ available in the repository where you got them from.
 They also contain:
 
 - [JUCE](https://github.com/juce-framework/JUCE), GPL v3
+- [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions) by Paul Walker, and [CLAP](https://github.com/free-audio/clap) with
+  [clap-helpers](https://github.com/free-audio/clap-helpers) by Alexandre Bique, MIT
 - [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) by Steinberg Media Technologies GmbH, GPL v3 (as included in JUCE 7)
 - [FFmpeg](https://ffmpeg.org), LGPL v2.1 or later
 - [libwebp](https://chromium.googlesource.com/webm/libwebp), BSD licence

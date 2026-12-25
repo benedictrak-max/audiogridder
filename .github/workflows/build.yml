@@ -49,11 +49,12 @@ jobs:
         run: >
           cmake --build build --config RelWithDebInfo --parallel
           --target AudioGridderServer AudioGridderPluginTray AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3
+          AudioGridderFx_CLAP AudioGridderInst_CLAP AudioGridderMidi_CLAP
       - name: Collect
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force stage/server, stage/vst3, stage/tray, dist | Out-Null
+          New-Item -ItemType Directory -Force stage/server, stage/vst3, stage/clap, stage/tray, dist | Out-Null
           function Take($name, $dest) {
             $f = Get-ChildItem build -Recurse -File -Filter $name | Sort-Object Length -Descending | Select-Object -First 1
             if (-not $f) { throw "Can't find $name" }
@@ -65,6 +66,9 @@ jobs:
           Take 'AudioGridder.vst3' 'stage/vst3'
           Take 'AudioGridderInst.vst3' 'stage/vst3'
           Take 'AudioGridderMidi.vst3' 'stage/vst3'
+          Take 'AudioGridder.clap' 'stage/clap'
+          Take 'AudioGridderInst.clap' 'stage/clap'
+          Take 'AudioGridderMidi.clap' 'stage/clap'
       - name: Installers
         shell: pwsh
         run: |
@@ -123,6 +127,7 @@ jobs:
           cmake --build build --parallel "$(sysctl -n hw.ncpu)"
           --target AudioGridderServer AudioGridderFx_AU AudioGridderInst_AU AudioGridderMidi_AU
           AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3 AudioGridderPluginTray
+          AudioGridderFx_CLAP AudioGridderInst_CLAP AudioGridderMidi_CLAP
       - name: Installer
         run: |
           package/buildMacPkg.sh build "$AG_VERSION" plugin ${{ matrix.label }}
@@ -189,12 +194,13 @@ jobs:
         run: >
           cmake --build build
           --target AudioGridderFx_VST3 AudioGridderInst_VST3 AudioGridderMidi_VST3 AudioGridderPluginTray
+          AudioGridderFx_CLAP AudioGridderInst_CLAP AudioGridderMidi_CLAP AudioGridderFx_LV2 AudioGridderInst_LV2 AudioGridderMidi_LV2
       - name: Archive
         run: package/buildLinuxTar.sh build "$AG_VERSION"
       - name: Try the installer
         run: |
           mkdir try && tar xzf dist/*.tar.gz -C try && try/*/install.sh
-          ls -R ~/.vst3 | head -30
+          ls -R ~/.vst3 ~/.clap ~/.lv2 | head -60
       - uses: actions/upload-artifact@v7
         with:
           name: linux
