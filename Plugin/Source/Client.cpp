@@ -697,8 +697,8 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             }
             jresult = PLD(msgResult).getJson();
         }
-        if (!jresult["success"].get<bool>()) {
-            err = jresult["err"].get<std::string>();
+        if (!jsonGetValue(jresult, "success", false)) {
+            err = jsonGetValue(jresult, "err", String("invalid response from the server"));
             logln("load error: " << err);
             return false;
         }
@@ -712,7 +712,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         presets = StringArray::fromTokens(msgPresets.payload.getString(), "|", "");
 
         // Number Multi-Mono instances
-        int pluginChannels = jresult["channelInstances"].get<int>();
+        int pluginChannels = jlimit(1, Defaults::PLUGIN_CHANNELS_MAX, jsonGetValue(jresult, "channelInstances", 1));
 
         Message<Parameters> msgParams(this);
         if (!msgParams.read(m_cmdOut.get(), &e, LOAD_PLUGIN_TIMEOUT)) {
@@ -724,7 +724,14 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         ParameterByChannelList paramsBak(std::move(params));
         params.resize((size_t)pluginChannels);
         for (auto& jparam : jparams) {
-            auto newParam = Parameter::fromJson(jparam);
+            Parameter newParam;
+            try {
+                newParam = Parameter::fromJson(jparam);
+            } catch (const json::exception& ex) {
+                err = "invalid parameter from the server: " + String(ex.what());
+                logln(err);
+                return false;
+            }
 
             for (size_t ch = 0; ch < (size_t)pluginChannels; ch++) {
                 params[ch].push_back(newParam);
@@ -741,9 +748,9 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             }
         }
 
-        m_latency = jresult["latency"].get<int>();
-        hasEditor = jresult["hasEditor"].get<bool>();
-        scDisabled = jresult["disabledSideChain"].get<bool>();
+        m_latency = jsonGetValue(jresult, "latency", 0);
+        hasEditor = jsonGetValue(jresult, "hasEditor", false);
+        scDisabled = jsonGetValue(jresult, "disabledSideChain", false);
 
         return true;
     }
@@ -891,7 +898,7 @@ Array<ServerPlugin> Client::getRecents() {
     LockByID lock(*this, GETRECENTS);
     msg.send(m_cmdOut.get());
     if (msg.read(m_cmdOut.get(), &err, 5000)) {
-        String listChunk(PLD(msg).str, (size_t)*PLD(msg).size);
+        auto listChunk = PLD(msg).getString();
         auto list = StringArray::fromLines(listChunk);
         for (auto& line : list) {
             if (!line.isEmpty()) {
@@ -999,10 +1006,10 @@ void Client::ScreenReceiver::run() {
     MessageHelper::Error err;
     do {
         if (msg.read(m_socket, &err, 200)) {
-            if (PLD(msg).hdr->size > 0) {
+            if (PLD(msg).isValidImage()) {
                 int width = (int)(PLD(msg).hdr->width / PLD(msg).hdr->scale);
                 int height = (int)(PLD(msg).hdr->height / PLD(msg).hdr->scale);
-                auto img = m_imgReader.read(DATA(msg), PLD(msg).hdr->size, PLD(msg).hdr->width, PLD(msg).hdr->height,
+                auto img = m_imgReader.read(DATA(msg), PLD(msg).getImageSize(), PLD(msg).hdr->width, PLD(msg).hdr->height,
                                             PLD(msg).hdr->widthPadded, PLD(msg).hdr->heightPadded, PLD(msg).hdr->scale);
                 if (nullptr != img) {
                     m_client->setPluginScreen(img, width, height);

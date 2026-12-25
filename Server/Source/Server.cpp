@@ -1368,6 +1368,10 @@ void Server::runServer() {
                         logln("client " << clnt->getHostName() << " with old protocol version");
                         handshakeOk = false;
                     }
+                    if (handshakeOk && !cfg.isValid()) {
+                        logln("the handshake contains invalid values, closing the connection");
+                        handshakeOk = false;
+                    }
                 } else {
                     handshakeOk = false;
                 }

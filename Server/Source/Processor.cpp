@@ -1352,7 +1352,9 @@ void Processor::setCurrentProgram(int idx, int channel) {
         }
     } else {
         if (auto p = getPlugin(channel)) {
-            p->setCurrentProgram(idx);
+            if (isPositiveAndBelow(idx, p->getNumPrograms())) {
+                p->setCurrentProgram(idx);
+            }
         }
     }
 }

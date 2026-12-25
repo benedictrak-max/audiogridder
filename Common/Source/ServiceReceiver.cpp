@@ -225,13 +225,18 @@ int ServiceReceiver::handleRecord(int /*sock*/, const struct sockaddr* from, siz
                         m_curId = MDNS_TO_JUCE_STRING(m_txtBuffer[itxt].value).getIntValue();
                         complete = true;
                     } else if (key == "INFO") {
-                        json j = json::parse(MDNS_TO_JUCE_STRING(m_txtBuffer[itxt].value).toStdString());
-                        m_curId = jsonGetValue(j, "ID", 0);
-                        m_curUuid = jsonGetValue(j, "UUID", String());
-                        m_curLoad = jsonGetValue(j, "LOAD", 0.0f);
-                        m_curLocalMode = jsonGetValue(j, "LM", false);
-                        m_curVersion = jsonGetValue(j, "V", String("unknown"));
-                        complete = true;
+                        // Any device in the network can send this. The exception would end the discovery.
+                        try {
+                            json j = json::parse(MDNS_TO_JUCE_STRING(m_txtBuffer[itxt].value).toStdString());
+                            m_curId = jsonGetValue(j, "ID", 0);
+                            m_curUuid = jsonGetValue(j, "UUID", String());
+                            m_curLoad = jsonGetValue(j, "LOAD", 0.0f);
+                            m_curLocalMode = jsonGetValue(j, "LM", false);
+                            m_curVersion = jsonGetValue(j, "V", String("unknown"));
+                            complete = true;
+                        } catch (const json::exception& e) {
+                            logln("ignoring an invalid service record: " << e.what());
+                        }
                     }
                 }
             }

@@ -130,6 +130,14 @@ struct HandshakeRequest {
     // SOCKET_ROLES: the client tells the purpose of each worker connection, if the server supports it, see SocketRole.
     enum FLAGS : uint8 { NO_PLUGINLIST_FILTER = 1, KEEP_LOADED = 2, SKIP_SILENT = 4, SOCKET_ROLES = 8 };
     void setFlag(uint8 f) { flags |= f; }
+
+    // Anybody in the network can connect to the server
+    bool isValid() const {
+        auto ok = [](int ch) { return ch >= 0 && ch <= 256; };
+        return ok(channelsIn) && ok(channelsOut) && ok(channelsSC) && samplesPerBlock > 0 &&
+               samplesPerBlock <= (1 << 20) && sampleRate >= 1.0 && sampleRate <= 10000000.0;
+    }
+
     bool isFlag(uint8 f) const { return (flags & f) == f; }
 
     json toJson() const {
@@ -218,6 +226,20 @@ class AudioMessage : public LogTagDelegate {
     bool isDouble() const { return m_reqHeader.isDouble; }
 
     int getLatencySamples() const { return m_resHeader.latencySamples; }
+
+    // Upper bounds for values read from the network, far above anything a host sends (checks by MistaMin, 8b1cf04)
+    static constexpr int MAX_CHANNELS = 256;
+    static constexpr int MAX_SAMPLES = 1 << 20;
+    static constexpr int64 MAX_TOTAL_SAMPLES = 1 << 24;  // all channels
+    static constexpr int MAX_MIDI_EVENTS = 1 << 20;
+    static constexpr int MAX_MIDI_SIZE = 1 << 20;
+
+    static bool inRange(int val, int max) { return val >= 0 && val <= max; }
+
+    static bool isValidBlock(int channels, int samples) {
+        return inRange(channels, MAX_CHANNELS) && inRange(samples, MAX_SAMPLES) &&
+               (int64)channels * samples <= MAX_TOTAL_SAMPLES;
+    }
 
     // Both sides have to agree on this: Responses contain a bit mask of the channels that are not silent, only these
     // are sent
@@ -345,6 +367,12 @@ class AudioMessage : public LogTagDelegate {
                 return false;
             }
 
+            if (!isValidBlock(m_resHeader.channels, m_resHeader.samples) ||
+                !inRange(m_resHeader.numMidiEvents, MAX_MIDI_EVENTS)) {
+                MessageHelper::seterr(e, MessageHelper::E_DATA, "invalid response header");
+                return false;
+            }
+
             uint64 mask = ~(uint64)0;
             if (m_skipSilent && !read(socket, &mask, sizeof(mask), 1000, e, &metric)) {
                 MessageHelper::seterrstr(e, "channel mask");
@@ -421,6 +449,10 @@ class AudioMessage : public LogTagDelegate {
                     MessageHelper::seterrstr(e, "midi header");
                     return false;
                 }
+                if (!inRange(midiHdr.size, MAX_MIDI_SIZE)) {
+                    MessageHelper::seterr(e, MessageHelper::E_DATA, "invalid midi header");
+                    return false;
+                }
                 auto size = (size_t)midiHdr.size;
                 if (midiData.size() < size) {
                     midiData.resize(size);
@@ -447,6 +479,15 @@ class AudioMessage : public LogTagDelegate {
         if (nullptr != socket && socket->isConnected()) {
             if (!read(socket, &m_reqHeader, sizeof(m_reqHeader), 0, e, &metric)) {
                 MessageHelper::seterrstr(e, "request header");
+                return false;
+            }
+
+            if (!isValidBlock(m_reqHeader.channels, m_reqHeader.samples) ||
+                !isValidBlock(m_reqHeader.channelsRequested, m_reqHeader.samplesRequested) ||
+                !isValidBlock(jmax(m_reqHeader.channels, m_reqHeader.channelsRequested),
+                              jmax(m_reqHeader.samples, m_reqHeader.samplesRequested)) ||
+                !inRange(m_reqHeader.numMidiEvents, MAX_MIDI_EVENTS)) {
+                MessageHelper::seterr(e, MessageHelper::E_DATA, "invalid request header");
                 return false;
             }
 
@@ -480,6 +521,10 @@ class AudioMessage : public LogTagDelegate {
                 MidiHeader midiHdr;
                 if (!read(socket, &midiHdr, sizeof(midiHdr), 0, e, &metric)) {
                     MessageHelper::seterrstr(e, "midi header");
+                    return false;
+                }
+                if (!inRange(midiHdr.size, MAX_MIDI_SIZE)) {
+                    MessageHelper::seterr(e, MessageHelper::E_DATA, "invalid midi header");
                     return false;
                 }
                 if (midiHdr.size > 0) {
@@ -581,14 +626,20 @@ class StringPayload : public Payload {
     StringPayload(int type) : Payload(type, sizeof(int)) { realignInternal(); }
 
     void setString(const String& s) {
-        setSize((int)sizeof(int) + s.length());
-        *size = s.length();
-        memcpy(str, s.getCharPointer(), (size_t)s.length());
+        // bytes, not characters: characters like umlauts take more than one byte
+        int len = (int)s.getNumBytesAsUTF8();
+        setSize((int)sizeof(int) + len);
+        *size = len;
+        if (len > 0) {
+            memcpy(str, s.toRawUTF8(), (size_t)len);
+        }
     }
 
     String getString() const {
-        if (nullptr != str && nullptr != size && *size > 0) {
-            return String(str, static_cast<size_t>(*size));
+        // never trust the length from the network over the size of the buffer
+        int len = nullptr != size ? jmin(*size, getSize() - (int)sizeof(int)) : 0;
+        if (nullptr != str && len > 0) {
+            return String::fromUTF8(str, len);
         }
         return {};
     }
@@ -612,8 +663,13 @@ class BinaryPayload : public Payload {
     void setData(const char* src, int len) {
         setSize((int)sizeof(int) + len);
         *size = len;
-        memcpy(data, src, static_cast<size_t>(len));
+        if (len > 0) {
+            memcpy(data, src, static_cast<size_t>(len));
+        }
     }
+
+    // The length from the network, limited to what the buffer really holds
+    int getDataSize() const { return jlimit(0, jmax(0, getSize() - (int)sizeof(int)), *size); }
 
     virtual void realign() override { realignInternal(); }
 
@@ -638,8 +694,8 @@ class JsonPayload : public BinaryPayload {
             return {};
         }
         try {
-            return json::parse(data, data + *size);
-        } catch (json::parse_error& e) {
+            return json::parse(data, data + getDataSize());
+        } catch (const json::exception& e) {
             logln("failed to parse json payload: " << e.what());
             return {};
         }
@@ -661,8 +717,8 @@ class MsgPackPayload : public BinaryPayload {
             return {};
         }
         try {
-            return json::from_msgpack(data, data + *size);
-        } catch (json::parse_error& e) {
+            return json::from_msgpack(data, data + getDataSize());
+        } catch (const json::exception& e) {
             logln("failed to parse msgPack payload: " << e.what());
             return {};
         }
@@ -692,17 +748,23 @@ class Result : public Payload {
     hdr_t* hdr;
     char* str;
 
-    Result() : Payload(Type) { realignInternal(); }
+    Result() : Payload(Type, sizeof(hdr_t)) { realignInternal(); }
 
     void setResult(int rc, const String& s) {
-        setSize(static_cast<int>(sizeof(hdr_t)) + s.length());
+        int len = (int)s.getNumBytesAsUTF8();
+        setSize(static_cast<int>(sizeof(hdr_t)) + len);
         hdr->rc = rc;
-        hdr->size = s.length();
-        memcpy(str, s.getCharPointer(), (size_t)s.length());
+        hdr->size = len;
+        if (len > 0) {
+            memcpy(str, s.toRawUTF8(), (size_t)len);
+        }
     }
 
     int getReturnCode() const { return hdr->rc; }
-    String getString() const { return String(str, (size_t)hdr->size); }
+    String getString() const {
+        int len = jmin(hdr->size, getSize() - (int)sizeof(hdr_t));
+        return nullptr != str && len > 0 ? String::fromUTF8(str, len) : String();
+    }
 
     virtual void realign() override { realignInternal(); }
 
@@ -808,7 +870,7 @@ class ScreenCapture : public Payload {
     hdr_t* hdr;
     char* data;
 
-    ScreenCapture() : Payload(Type) { realign(); }
+    ScreenCapture() : Payload(Type, sizeof(hdr_t)) { realign(); }
 
     void setImage(int width, int height, int widthPadded, int heightPadded, double scale, const void* p, size_t size) {
         setSize((int)(sizeof(hdr_t) + size));
@@ -821,6 +883,15 @@ class ScreenCapture : public Payload {
         if (nullptr != p) {
             memcpy(data, p, size);
         }
+    }
+
+    // The image size from the network, limited to what the buffer really holds
+    size_t getImageSize() const { return jmin(hdr->size, (size_t)jmax(0, getSize() - (int)sizeof(hdr_t))); }
+
+    bool isValidImage() const {
+        auto ok = [](int i) { return i > 0 && i <= 32768; };
+        return getImageSize() > 0 && ok(hdr->width) && ok(hdr->height) && ok(hdr->widthPadded) &&
+               ok(hdr->heightPadded) && hdr->scale >= 0.1 && hdr->scale <= 100.0;
     }
 
     virtual void realign() override {
@@ -861,7 +932,7 @@ class Key : public BinaryPayload {
     Key() : BinaryPayload(Type) {}
 
     const uint16_t* getKeyCodes() const { return reinterpret_cast<const uint16_t*>(data); }
-    int getKeyCount() const { return *size / (int)sizeof(uint16_t); }
+    int getKeyCount() const { return getDataSize() / (int)sizeof(uint16_t); }
 };
 
 class Clipboard : public StringPayload {
@@ -1042,6 +1113,7 @@ class Message : public LogTagDelegate {
     Message(const LogTag* tag = nullptr) : LogTagDelegate(tag) {
         traceScope();
         payload.setLogTagSource(tag);
+        m_minSize = payload.getSize();
         m_bytesIn = Metrics::getStatistic<Meter>("NetBytesIn");
         m_bytesOut = Metrics::getStatistic<Meter>("NetBytesOut");
     }
@@ -1081,7 +1153,23 @@ class Message : public LogTagDelegate {
                     } else {
                         payload.setType(hdr.type);
                         traceln("size=" << hdr.size);
-                        if (hdr.size > 0) {
+                        // A body that is shorter than the fixed part of the payload gets padded with zeros: that part is
+                        // accessed without checks.
+                        auto prepare = [&] {
+                            int size = jmax(hdr.size, m_minSize);
+                            if (payload.getSize() != size) {
+                                payload.setSize(size);
+                            }
+                            if (hdr.size < size) {
+                                memset(payload.getData() + hdr.size, 0, (size_t)(size - hdr.size));
+                            }
+                        };
+                        if (hdr.size < 0) {
+                            success = false;
+                            MessageHelper::seterr(e, MessageHelper::E_DATA, "negative message size");
+                        } else if (hdr.size == 0) {
+                            prepare();
+                        } else {
                             if (hdr.size > MAX_SIZE) {
                                 success = false;
                                 String estr;
@@ -1089,9 +1177,7 @@ class Message : public LogTagDelegate {
                                 MessageHelper::seterr(e, MessageHelper::E_DATA, estr);
                                 traceln(estr);
                             } else {
-                                if (payload.getSize() != hdr.size) {
-                                    payload.setSize(hdr.size);
-                                }
+                                prepare();
                                 if (!e47::read(socket, payload.getData(), hdr.size, 5000, e, m_bytesIn.get(), true)) {
                                     success = false;
                                     MessageHelper::seterr(e, MessageHelper::E_DATA, "failed to read message body");
@@ -1146,7 +1232,11 @@ class Message : public LogTagDelegate {
     template <typename T2>
     static std::shared_ptr<Message<T2>> convert(std::shared_ptr<Message<T>> in) {
         auto out = std::make_shared<Message<T2>>(in->getLogTagSource());
+        auto minSize = out->payload.payloadBuffer.size();
         out->payload.payloadBuffer = std::move(in->payload.payloadBuffer);
+        if (out->payload.payloadBuffer.size() < minSize) {
+            out->payload.payloadBuffer.resize(minSize);  // see read()
+        }
         out->payload.realign();
         return out;
     }
@@ -1155,6 +1245,7 @@ class Message : public LogTagDelegate {
 
   private:
     std::shared_ptr<Meter> m_bytesIn, m_bytesOut;
+    int m_minSize = 0;
 };
 
 #define PLD(m) m.payload

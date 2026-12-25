@@ -1,8 +1,12 @@
 **Unofficial community build** of AudioGridder 1.2.0. For Logic Pro 13, Kontakt 8 and less than perfect networks.
 
-### New in 1.2.0-13
-Now also for **Linux** (plugin), **Intel Macs** (plugin and server) and with a **Mac server**. The Windows server and the
-plugin for Apple silicon work the same as in 1.2.0-12. If you only use these two, you don't need to update.
+### New in 1.2.0-14
+- Broken or nonsense data from the network no longer crashes instruments or ends the connection of a track, and the server checks
+the first message of each client
+- A device in the network that sends broken announcements can no longer stop the plugin from finding servers
+- Names with special characters (such as umlauts or c with caron) are no longer cut off or garbled
+
+Based on work by MistaMin. Update both the server and the plugin.
 
 ### Which file do I need?
 **Computer that runs the instruments:** the server
@@ -69,4 +73,4 @@ with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same
 - To go back, install the original from https://audiogridder.com.
 
 All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together
-with Claude (by Anthropic), two of them come from or were found by MistaMin.
+with Claude (by Anthropic), some of them come from or were found by MistaMin.
