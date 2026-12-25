@@ -8,7 +8,14 @@ from Logic on a MacBook Air M3.
 AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
 orchestral libraries on a Windows PC. The plugin is available for Mac, Windows and Linux, the server for Windows and Mac.
 
-**[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [VST2](#what-about-vst2) · [Problems](#problems)
+| Plugin format | Mac | Windows | Linux |
+|---|---|---|---|
+| Audio Unit | ✓ | | |
+| VST3 | ✓ | ✓ | ✓ |
+| CLAP | ✓ | ✓ | ✓ |
+| LV2 | | | ✓ |
+
+**[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [Big projects](#tips-for-big-projects) · [VST2 and AAX](#what-about-vst2) · [Problems](#problems)
 
 ## What is different
 
@@ -79,7 +86,7 @@ The new plugin works with the original 1.2.0 server and the other way round. You
 | Windows, 64 bit | `AudioGridderPlugin_..._Windows.exe` | Not tested yet |
 | Linux, 64 bit x86 (Mint 21, Ubuntu 22.04, Debian 12 or newer) | `AudioGridderPlugin_..._Linux-x86_64.tar.gz` | Not tested yet |
 
-*Tested* means one real setup: Logic Pro 13 on a MacBook Air M3 with a Windows 11 PC, up to version 1.2.0-12. *Not tested yet* means that it builds and
+*Tested* means one real setup: Logic Pro 13 on a MacBook Air M3 with a Windows 11 PC, using the Audio Unit. *Not tested yet* means that it builds and
 passes automatic checks, but nobody has made music with it so far. If you try one of these, please
 [tell me how it went](../../issues), also if it just works.
 
@@ -90,12 +97,14 @@ passes automatic checks, but nobody has made music with it so far. If you try on
 3. Logic: restart the Mac, then rescan "AGridder (inst)" in the Plug-in Manager.
 4. Mac server: macOS asks for the permissions *Accessibility* and *Screen Recording*. Without them you can't see and control the
    plugin windows. Allow both, then quit the server and start it again. You have to do this after every update.
-5. Linux: unpack the archive and run `./install.sh` in its folder, without sudo. Then rescan the VST3 plugins in your DAW.
+5. Linux: unpack the archive and run `./install.sh` in its folder, without sudo. Then rescan the plugins in your DAW.
    `./install.sh --uninstall` removes it.
 
 To go back, install the original from [audiogridder.com](https://audiogridder.com).
 
-The plugin comes as VST3, on a Mac also as Audio Unit. The server loads VST3 plugins, on a Mac also Audio Units.
+The installers contain all formats of the plugin. If your DAW shows AGridder more than once, take the VST3 (in Logic you only see
+the Audio Unit). CLAP and LV2 are new and have only been tested automatically and in Ardour (LV2). The server loads VST3 plugins,
+on a Mac also Audio Units.
 
 **Why is there no AAX for Pro Tools?** Pro Tools only loads plugins that are signed with special tools, and these need a
 physical iLok key. On a Mac, [MistaMin's fork](https://github.com/MistaMin/audiogridder) comes with AAX.
@@ -103,6 +112,25 @@ physical iLok key. On a Mac, [MistaMin's fork](https://github.com/MistaMin/audio
 **Why is there no server for Linux?** It could only load plugins that are made for Linux. Kontakt, the Spitfire libraries and
 most other commercial instruments don't exist for Linux, so there would be very little to run on it. The plugin is a different
 story: a DAW on Linux can use it to play all of them on a Windows PC or a Mac.
+
+## Tips for big projects
+
+**Use gigabit all the way.** Each stereo track that plays needs about 3 Mbit/s, so a single 100 Mbit switch, hub or cable between
+the two computers is full with about 30 tracks, even if both computers show 1 Gbps. If it works with a few tracks but not with
+many, check this first.
+
+**Logic: use Stereo unless you need more outputs.** When Logic closes a project, it waits about one audio buffer for every output
+of every plugin. Measured with 1024 samples:
+
+| AGridder (inst) as | Time to close one track | 105 tracks |
+|---|---|---|
+| Stereo | 0.02 s | about 2 s |
+| Multi-Output (16x Stereo) | 0.36 s | about 38 s |
+
+This happens whenever you open the next project or quit Logic. So use *Multi-Output* only for tracks where you really split the
+sounds. Everything else, such as playing and the network load, is the same: only the outputs you switch on are sent.
+
+**Use *Chain Isolation*** in the server settings (the default). *Plugin Isolation* can't keep the samples loaded.
 
 ## What about VST2?
 
@@ -121,10 +149,6 @@ Please open an [issue](../../issues) here, not in the original project. Add your
 you loaded and the logs (macOS `~/Library/Logs/AudioGridder`, Windows `%APPDATA%\AudioGridder`, Linux `~/.audiogridder/log`). Logs contain the names of
 your computers and plugins.
 
-**Logic takes long to close a project?** Logic waits about one audio buffer for every output of every plugin. Use
-*Multi-Output (16x Stereo)* only for tracks that need more than one stereo output, and *Stereo* for all others. With 1024 samples,
-a multi-output track takes 0.36 seconds to close, a stereo track 0.02.
-
 **Dropouts?** Use a cable, not Wi-Fi, and set the buffer to 8-12 blocks. If the log on the DAW side says "read queue empty" again
 and again, packets get lost: check network drivers, cables and switches first.
 
@@ -133,12 +157,6 @@ and again, packets get lost: check network drivers, cables and switches first.
 GitHub builds the installers, see [build.yml](.github/workflows/build.yml). Fork this repository, enable Actions, and download
 the result from the Actions tab. The prebuilt libraries come from
 [audiogridder-deps](https://github.com/apohl79/audiogridder-deps).
-
-## If it works with a few tracks but not with many
-
-Check the network first. Each stereo track that plays needs about 3 Mbit/s, so **a single 100 Mbit switch, hub or cable
-between the two computers is full with about 30 tracks**, even if both computers show 1 Gbps. Use wired gigabit all the way.
-Also use *Chain Isolation* in the server settings, *Plugin Isolation* can't keep the samples loaded.
 
 ## Credits and licences
 

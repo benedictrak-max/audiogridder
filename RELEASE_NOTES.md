@@ -1,10 +1,10 @@
 **Unofficial community build** of AudioGridder 1.2.0. For Logic Pro 13, Kontakt 8 and less than perfect networks.
 
 ### New in 1.2.0-15
-- The plugin is now also available as **CLAP** (Windows, Mac and Linux) and **LV2** (Linux). The installers contain all formats.
-- Nothing has changed in the server and in the AU and VST3 versions of the plugin. If you don't need CLAP or LV2, you don't need to update from 1.2.0-14.
+- The plugin is now also available as **CLAP** (Windows, Mac and Linux) and **LV2** (Linux). The installers contain all formats. Both are new: tested automatically and LV2 in Ardour, but not in everyday use.
+- Nothing has changed in the server and in the AU and VST3 plugins. If you don't need CLAP or LV2, you don't need to update from 1.2.0-14.
 
-**Tip for Logic:** closing a project takes time for every output of every plugin. Use *Multi-Output* only for tracks that need more than one stereo output, and *Stereo* for all others. With 1024 samples, a track with 16 stereo outputs takes 0.36 seconds to close, a stereo track 0.02.
+**Tip for Logic:** use *Stereo* instead of *Multi-Output* for tracks that need only one output. Logic waits for every output when it closes a project: 105 tracks take about 38 seconds with 16 outputs each, and about 2 seconds in stereo.
 
 ### New in 1.2.0-14
 - Broken or nonsense data from the network no longer crashes instruments or stops the plugin from finding servers
