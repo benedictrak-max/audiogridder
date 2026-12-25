@@ -58,31 +58,3 @@ ag_patch_juce("juce_audio_plugin_client/LV2/juce_LV2_Client.cpp"
     }
 
     void connect (uint32_t port, void* data)\n")
-
-# Audio Units always report a MIDI output if the other formats have one. Ask the plugin instead, see
-# PluginProcessor::producesMidi().
-ag_patch_juce("juce_audio_plugin_client/AU/juce_AU_Wrapper.mm"
-              "case kAudioUnitProperty_MIDIOutputCallbackInfo:\n                    outDataSize = sizeof (CFArrayRef);"
-              "case kAudioUnitProperty_MIDIOutputCallbackInfo:
-                    if (! juceFilter->producesMidi())
-                        break;
-                    outDataSize = sizeof (CFArrayRef);")
-ag_patch_juce("juce_audio_plugin_client/AU/juce_AU_Wrapper.mm"
-              "case kAudioUnitProperty_MIDIOutputCallback:\n                    outDataSize = sizeof (AUMIDIOutputCallbackStruct);"
-              "case kAudioUnitProperty_MIDIOutputCallback:
-                    if (! juceFilter->producesMidi())
-                        break;
-                    outDataSize = sizeof (AUMIDIOutputCallbackStruct);")
-ag_patch_juce("juce_audio_plugin_client/AU/juce_AU_Wrapper.mm"
-              "case kAudioUnitProperty_MIDIOutputCallbackInfo:\n                {"
-              "case kAudioUnitProperty_MIDIOutputCallbackInfo:
-                {
-                    if (! juceFilter->producesMidi())
-                        break;
-")
-ag_patch_juce("juce_audio_plugin_client/AU/juce_AU_Wrapper.mm"
-              "case kAudioUnitProperty_MIDIOutputCallback:\n                    if (inDataSize"
-              "case kAudioUnitProperty_MIDIOutputCallback:
-                    if (! juceFilter->producesMidi())
-                        break;
-                    if (inDataSize")

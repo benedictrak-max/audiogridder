@@ -31,7 +31,7 @@ macro(ag_add_plugin type)
   endif()
 
   juce_add_plugin(AudioGridder${type}
-    VERSION "1.2.20"  # Logic caches channel configs per plugin version
+    VERSION "1.2.21"  # Logic caches channel configs per plugin version
     PLUGIN_NAME "${pluginname}"
     PRODUCT_NAME "${productname}"
     COMPANY_NAME "e47"

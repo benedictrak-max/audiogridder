@@ -2,8 +2,9 @@
 
 ### New in 1.2.0-15
 - The plugin is now also available as **CLAP** (Windows, Mac and Linux) and **LV2** (Linux). The installers contain all formats.
-- **Logic closes projects much faster**, about 0.3 seconds less per track (more than half a minute with 105 tracks). Logic waits whenever it closes a plugin that has a MIDI output, so the Audio Unit doesn't report one anymore. If you need MIDI from an instrument back in Logic, such as the notes of an arpeggiator, set `"AudioUnitMidiOutput": true` in `~/.audiogridder/audiogridderplugin.cfg` and restart Logic.
-- Nothing has changed in the server and in the VST3 plugin. You only need to update the plugin, and only for Logic, CLAP or LV2.
+- Nothing has changed in the server and in the AU and VST3 versions of the plugin. If you don't need CLAP or LV2, you don't need to update from 1.2.0-14.
+
+**Tip for Logic:** closing a project takes time for every output of every plugin. Use *Multi-Output* only for tracks that need more than one stereo output, and *Stereo* for all others. With 1024 samples, a track with 16 stereo outputs takes 0.36 seconds to close, a stereo track 0.02.
 
 ### New in 1.2.0-14
 - Broken or nonsense data from the network no longer crashes instruments or stops the plugin from finding servers
@@ -35,7 +36,6 @@
 - New multi-output instruments start with one stereo pair, pick more in the output menu
 - Tracks can be switched off, deleted or frozen in big projects without Logic hanging
 - Big projects with multi-output instruments open much faster, about 0.6 seconds less per track
-- Closing projects is much faster
 - Saving big projects is faster
 - Plugin automation is in time when you bounce or freeze
 

@@ -121,6 +121,10 @@ Please open an [issue](../../issues) here, not in the original project. Add your
 you loaded and the logs (macOS `~/Library/Logs/AudioGridder`, Windows `%APPDATA%\AudioGridder`, Linux `~/.audiogridder/log`). Logs contain the names of
 your computers and plugins.
 
+**Logic takes long to close a project?** Logic waits about one audio buffer for every output of every plugin. Use
+*Multi-Output (16x Stereo)* only for tracks that need more than one stereo output, and *Stereo* for all others. With 1024 samples,
+a multi-output track takes 0.36 seconds to close, a stereo track 0.02.
+
 **Dropouts?** Use a cable, not Wi-Fi, and set the buffer to 8-12 blocks. If the log on the DAW side says "read queue empty" again
 and again, packets get lost: check network drivers, cables and switches first.
 
