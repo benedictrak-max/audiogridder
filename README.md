@@ -6,7 +6,7 @@ Tested with 105 stereo tracks of Kontakt 8 and BBC Symphony Orchestra Discover, 
 from Logic on a MacBook Air M3.
 
 AudioGridder runs plugins and instruments on another computer: for example Logic on a MacBook, with Kontakt and
-orchestral libraries on a Windows PC.
+orchestral libraries on a Windows PC. The plugin is available for Mac, Windows and Linux, the server for Windows and Mac.
 
 **[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [VST2](#what-about-vst2) · [Problems](#problems)
 
@@ -45,6 +45,11 @@ orchestral libraries on a Windows PC.
 - Streaming the plugin window takes less bandwidth and CPU time.
 - The monitor window needs less CPU time with many tracks.
 
+**Broken data from the network**
+- Broken or nonsense messages no longer crash instruments or end the connection of a track.
+- A device in the network that sends broken announcements can no longer stop the plugin from finding servers.
+- Names with special characters (such as ä, č or š) are no longer cut off or garbled.
+
 **Disk space**
 - Far smaller logs with many tracks, and the server removes what crashed instruments have left behind.
 
@@ -74,7 +79,7 @@ The new plugin works with the original 1.2.0 server and the other way round. You
 | Windows, 64 bit | `AudioGridderPlugin_..._Windows.exe` | Not tested yet |
 | Linux, 64 bit x86 (Mint 21, Ubuntu 22.04, Debian 12 or newer) | `AudioGridderPlugin_..._Linux-x86_64.tar.gz` | Not tested yet |
 
-*Tested* means one real setup: Logic Pro 13 on a MacBook Air M3 with a Windows 11 PC. *Not tested yet* means that it builds and
+*Tested* means one real setup: Logic Pro 13 on a MacBook Air M3 with a Windows 11 PC, up to version 1.2.0-12. *Not tested yet* means that it builds and
 passes automatic checks, but nobody has made music with it so far. If you try one of these, please
 [tell me how it went](../../issues), also if it just works.
 
@@ -90,7 +95,10 @@ passes automatic checks, but nobody has made music with it so far. If you try on
 
 To go back, install the original from [audiogridder.com](https://audiogridder.com).
 
-Not included: VST2 and AAX. The server loads VST3 plugins, on a Mac also Audio Units.
+The plugin comes as VST3, on a Mac also as Audio Unit. The server loads VST3 plugins, on a Mac also Audio Units.
+
+**Why is there no AAX for Pro Tools?** Pro Tools only loads plugins that are signed with special tools, and these need a
+physical iLok key. On a Mac, [MistaMin's fork](https://github.com/MistaMin/audiogridder) comes with AAX.
 
 **Why is there no server for Linux?** It could only load plugins that are made for Linux. Kontakt, the Spitfire libraries and
 most other commercial instruments don't exist for Linux, so there would be very little to run on it. The plugin is a different
@@ -137,14 +145,17 @@ The fixes in this fork were made by two: the owner of this repository tracked do
 orchestral setup and tested the fixes there. **[Claude](https://claude.ai)** by Anthropic analysed the code and wrote them.
 This is not an official project of Anthropic either.
 
-The fix for the network discovery hanging when the last plugin is removed, and the finding that automation arrives late when
-bouncing, come from [MistaMin's fork](https://github.com/MistaMin/audiogridder).
+Thanks to [MistaMin](https://github.com/MistaMin/audiogridder), who maintains another fork: most of the protection against
+broken network data, the fix for the network discovery hanging when the last plugin is removed, and the finding that automation
+arrives late when bouncing come from there.
 
 See [LICENSES.md](LICENSES.md).
 
 ---
 
 # Original readme
+
+*This is the text of the original project. Some of it, such as VST2, AAX and the downloads, does not apply to this fork.*
 
 
 AudioGridder is a network bridge for audio and MIDI that allows for offloading
