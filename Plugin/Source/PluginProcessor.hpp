@@ -73,15 +73,19 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     int getCustomBlockSize() const;
     void setCustomBlockSize(int b);
 
-    void processBlock(AudioBuffer<float>& buf, MidiBuffer& midi) override { processBlockInternal(buf, midi); }
-    void processBlock(AudioBuffer<double>& buf, MidiBuffer& midi) override { processBlockInternal(buf, midi); }
+    void processBlock(AudioBuffer<float>& buf, MidiBuffer& midi) override {
+        keepInputs(buf, m_scratchF, [&](AudioBuffer<float>& b) { processBlockInternal(b, midi); });
+    }
+    void processBlock(AudioBuffer<double>& buf, MidiBuffer& midi) override {
+        keepInputs(buf, m_scratchD, [&](AudioBuffer<double>& b) { processBlockInternal(b, midi); });
+    }
 
     void processBlockBypassed(AudioBuffer<float>& buf, MidiBuffer& /*midi*/) override {
-        processBlockBypassedInternal(buf, m_bypassBufferF);
+        keepInputs(buf, m_scratchF, [&](AudioBuffer<float>& b) { processBlockBypassedInternal(b, m_bypassBufferF); });
     }
 
     void processBlockBypassed(AudioBuffer<double>& buf, MidiBuffer& /*midi*/) override {
-        processBlockBypassedInternal(buf, m_bypassBufferD);
+        keepInputs(buf, m_scratchD, [&](AudioBuffer<double>& b) { processBlockBypassedInternal(b, m_bypassBufferD); });
     }
 
     void updateLatency();
@@ -677,6 +681,25 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         }
 
         return bp;
+    }
+
+    AudioBuffer<float> m_scratchF;
+    AudioBuffer<double> m_scratchD;
+
+    // The CLAP wrapper hands out the buffers of the host for inputs that have no output, such as the sidechain. The host may
+    // still need them, so work with a copy.
+    template <typename T, typename Fn>
+    void keepInputs(AudioBuffer<T>& buf, AudioBuffer<T>& scratch, Fn process) {
+        int numOut = getTotalNumOutputChannels();
+        if (wrapperType != wrapperType_Undefined || &buf == &scratch || buf.getNumChannels() <= numOut) {
+            process(buf);
+            return;
+        }
+        scratch.makeCopyOf(buf, true);
+        process(scratch);
+        for (int ch = 0; ch < numOut; ch++) {
+            buf.copyFrom(ch, 0, scratch, ch, 0, buf.getNumSamples());
+        }
     }
 
     template <typename T>
