@@ -1,8 +1,7 @@
 **Unofficial community build** of AudioGridder 1.2.0. For Logic Pro 13, Kontakt 8 and less than perfect networks.
 
 ### New in 1.2.0-14
-- Broken or nonsense data from the network no longer crashes instruments or ends the connection of a track, and the server checks
-the first message of each client
+- Broken or nonsense data from the network no longer crashes instruments or ends the connection of a track, and the server checks the first message of each client
 - A device in the network that sends broken announcements can no longer stop the plugin from finding servers
 - Names with special characters (such as umlauts or c with caron) are no longer cut off or garbled
 
@@ -20,8 +19,7 @@ Based on work by MistaMin. Update both the server and the plugin.
 - Windows: `AudioGridderPlugin_..._Windows.exe` (not tested yet)
 - Linux: `AudioGridderPlugin_..._Linux-x86_64.tar.gz` (not tested yet)
 
-"Not tested yet" means that it builds and passes automatic checks, but nobody has made music with it so far. If you try one of
-these, please [tell me how it went](https://github.com/benedictrak-max/audiogridder/issues), also if it just works.
+"Not tested yet" means that it builds and passes automatic checks, but nobody has made music with it so far. If you try one of these, please [tell me how it went](https://github.com/benedictrak-max/audiogridder/issues), also if it just works.
 
 ### Install
 - The files are not signed. macOS: System Settings > Privacy & Security > "Open Anyway". Windows: "More info" > "Run anyway".
@@ -51,8 +49,7 @@ these, please [tell me how it went](https://github.com/benedictrak-max/audiogrid
 - Silent outputs are not sent over the network
 - Plugin windows need less bandwidth and CPU time
 - The monitor window needs less CPU time with many tracks
-- Searching for servers no longer uses a full CPU core, on a Mac even two. On the MacBook Air below
-with 105 tracks: monitor app 93% -> 4%, plugins 174% -> 64% of a core
+- Searching for servers no longer uses a full CPU core, on a Mac even two. On the MacBook Air below with 105 tracks: monitor app 93% -> 4%, plugins 174% -> 64% of a core
 
 **Disk space**
 - Far smaller logs with many tracks, and the server removes what crashed instruments have left behind
@@ -61,8 +58,7 @@ with 105 tracks: monitor app 93% -> 4%, plugins 174% -> 64% of a core
 - Close a project and open it again: the instruments are still loaded on the server
 
 ### Tested with
-Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: **105 stereo tracks**
-with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6 to 1.2.0-12).
+Logic Pro 13 on a MacBook Air (M3, 16 GB) and a Windows 11 PC (Ryzen 9 9950X3D), wired network: **105 stereo tracks** with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same time (tested with 1.2.0-6 to 1.2.0-12).
 
 **You need gigabit all the way.** 30 stereo tracks already fill a 100 Mbit switch, hub or cable.
 
@@ -72,5 +68,4 @@ with Kontakt 8 and Spitfire BBC Symphony Orchestra Discover, playing at the same
 - There is no server for Linux, because it could only load plugins made for Linux. Kontakt, Spitfire and most other commercial instruments don't exist for Linux. With the Linux plugin you can use them from a Windows PC or a Mac instead.
 - To go back, install the original from https://audiogridder.com.
 
-All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together
-with Claude (by Anthropic), some of them come from or were found by MistaMin.
+All credit for AudioGridder goes to Andreas Pohl. Please report problems here and not to him. The fixes were made together with Claude (by Anthropic), some of them come from or were found by MistaMin.
