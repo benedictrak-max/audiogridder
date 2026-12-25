@@ -15,7 +15,7 @@ orchestral libraries on a Windows PC. The plugin is available for Mac, Windows a
 | CLAP | ✓ | ✓ | ✓ |
 | LV2 | | | ✓ |
 
-**[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [Big projects](#tips-for-big-projects) · [VST2 and AAX](#what-about-vst2) · [Problems](#problems)
+**[Download the latest version](../../releases/latest)** · [All versions](../../releases) · [What is different](#what-is-different) · [Install](#install) · [Big projects](#tips-for-big-projects) · [VST2 and AAX](#what-about-vst2-and-aax) · [Problems](#problems)
 
 ## What is different
 
@@ -106,9 +106,6 @@ The installers contain all formats of the plugin. If your DAW shows AGridder mor
 the Audio Unit). CLAP and LV2 are new and have only been tested automatically and in Ardour (LV2). The server loads VST3 plugins,
 on a Mac also Audio Units.
 
-**Why is there no AAX for Pro Tools?** Pro Tools only loads plugins that are signed with special tools, and these need a
-physical iLok key. On a Mac, [MistaMin's fork](https://github.com/MistaMin/audiogridder) comes with AAX.
-
 **Why is there no server for Linux?** It could only load plugins that are made for Linux. Kontakt, the Spitfire libraries and
 most other commercial instruments don't exist for Linux, so there would be very little to run on it. The plugin is a different
 story: a DAW on Linux can use it to play all of them on a Windows PC or a Mac.
@@ -132,7 +129,7 @@ sounds. Everything else, such as playing and the network load, is the same: only
 
 **Use *Chain Isolation*** in the server settings (the default). *Plugin Isolation* can't keep the samples loaded.
 
-## What about VST2?
+## What about VST2 and AAX?
 
 AudioGridder is open source, but VST2 is not: it belongs to Steinberg. Think of a car that still has its keyhole, but only
 Steinberg makes the key. The key is a few files from their VST2 kit, and you need a signed licence to use them. Steinberg
@@ -142,6 +139,9 @@ VST3 is different: Steinberg publishes it under an open source licence, so anybo
 
 If you need VST2 plugins, keep the original 1.2.0 server. It works together with the plugin from here, but then you miss the
 fixes that are part of the server.
+
+**Why is there no AAX for Pro Tools?** Pro Tools only loads plugins that are signed with special tools, and these need a
+physical iLok key. On a Mac, [MistaMin's fork](https://github.com/MistaMin/audiogridder) comes with AAX.
 
 ## Problems
 
