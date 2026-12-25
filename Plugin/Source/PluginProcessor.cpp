@@ -341,6 +341,7 @@ void PluginProcessor::loadConfig(const json& j, bool isUpdate) {
     }
 
     m_numberOfAutomationSlots = jsonGetValue(j, "NumberOfAutomationSlots", m_numberOfAutomationSlots);
+    m_auMidiOutput = jsonGetValue(j, "AudioUnitMidiOutput", m_auMidiOutput);
     m_menuShowType = jsonGetValue(j, "MenuShowType", m_menuShowType);
     m_menuShowCategory = jsonGetValue(j, "MenuShowCategory", m_menuShowCategory);
     m_menuShowCompany = jsonGetValue(j, "MenuShowCompany", m_menuShowCompany);
@@ -399,6 +400,7 @@ void PluginProcessor::saveConfig(int numOfBuffers, bool saveBufferDefaults) {
     jcfg["Servers"] = jservers;
     jcfg["LastServer"] = m_client->getServer().serialize().toStdString();
     jcfg["NumberOfAutomationSlots"] = m_numberOfAutomationSlots;
+    jcfg["AudioUnitMidiOutput"] = m_auMidiOutput;
     jcfg["LoadPluginTimeoutMS"] = m_client->LOAD_PLUGIN_TIMEOUT.load();
     jcfg["MenuShowType"] = m_menuShowType;
     jcfg["MenuShowCategory"] = m_menuShowCategory;
@@ -521,7 +523,10 @@ const String PluginProcessor::getName() const {
 
 bool PluginProcessor::acceptsMidi() const { return true; }
 
-bool PluginProcessor::producesMidi() const { return true; }
+bool PluginProcessor::producesMidi() const {
+    // Logic sleeps for a third of a second whenever it closes an Audio Unit with a MIDI output: 38 seconds with 105 tracks
+    return wrapperType != wrapperType_AudioUnit || isMidiEffect() || m_auMidiOutput;
+}
 
 bool PluginProcessor::isMidiEffect() const {
 #if JucePlugin_IsMidiEffect

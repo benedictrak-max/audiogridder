@@ -553,6 +553,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     bool m_fixedOutboundBufferDefault = false;
 
     int m_numberOfAutomationSlots = 16;
+    bool m_auMidiOutput = false;
     LoadedPlugin m_unusedDummyPlugin;
     Client::Parameter m_unusedParam;
 
